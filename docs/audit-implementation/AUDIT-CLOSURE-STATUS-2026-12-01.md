@@ -1,0 +1,130 @@
+# Trạng thái và phạm vi chốt audit — 2026-12-01
+
+Baseline đối soát: `c8d08d0` (gồm Patch 8H); working tree sạch trước Đợt 1. Tài liệu này là bảng trạng thái hiện hành của [plan audit](../IOS-tweak-audit-implementation-plan-2026-10.md). Các báo cáo patch và xác nhận build cũ là lịch sử bằng chứng, không tự động ký nghiệm thu candidate mới.
+
+**Đợt 1: CLOSED_SCOPE. Đợt 2: IN_PROGRESS (R2A/R2B). Toàn chương trình: PARTIAL. Release gate: NOT_READY.** Đợt 1 chỉ sửa tài liệu, không sửa executable code, hook, build flags hoặc manifest enrollment.
+
+## 1. Quy tắc ghi nhận tiến độ
+
+| Trạng thái | Ý nghĩa |
+|---|---|
+| IMPLEMENTED | Có implementation trong repo cho boundary được nêu; không đồng nghĩa toàn subsystem đã đúng hoặc đã nghiệm thu. |
+| PARTIAL | Còn guarantee/producer/reader trong phạm vi chưa được đóng. Phải chỉ rõ phần còn lại. |
+| PENDING_EVIDENCE | Chưa có bằng chứng đủ gắn với commit/artifact/lane để ký gate này; không khẳng định test chưa từng chạy. |
+| VERIFIED_DEVICE_LIMITED | Có xác nhận trên môi trường được ghi rõ, chỉ áp dụng cho artifact/thời điểm đó. |
+| DEFERRED_COMPATIBILITY | Giữ legacy behavior; không quảng bá/nghiệm thu tính năng đó trong candidate này. Finding vẫn mở trong backlog. |
+| CLOSED_SCOPE | Quyết định phạm vi đã chốt. Không đồng nghĩa implementation lỗi đã được sửa. |
+
+Tách ba cột độc lập: code, CI/package và thiết bị. Commit tồn tại, source gate xanh, recipe capture hoặc thông báo chung “build pass” không thay thế log native/package của đúng lane. Không tính phần trăm hoàn thành bằng số patch, assertion hoặc số nguồn enrolled.
+
+## 2. Bảng trạng thái triển khai
+
+| Nhóm | Code / quyết định | Bằng chứng hiện có | Gate còn lại |
+|---|---|---|---|
+| Patch 1 — retire Keychain Bridge | IMPLEMENTED | [Patch 1](PATCH-1-keychain-bridge-retirement.md); có xác nhận build trong lịch sử | Package absence, fresh/upgrade/reinstall, legacy helper restore và runtime restart state của candidate: PENDING_EVIDENCE. |
+| Patch 2 / 2B — task lifecycle, DNS/legacy transport | IMPLEMENTED cho các boundary đã mô tả | [Patch 2](PATCH-2-domain-task-lifecycle.md), [2B](PATCH-2B-domain-transport-boundaries.md); native fixtures đã nối CI | Đối chiếu log fixture và actual iOS session/delegate/traffic/cancellation trên candidate. |
+| Patch 3 — concrete location delegates | IMPLEMENTED | [Patch 3](PATCH-3-concrete-location-delegates.md); không coi source test là runtime selector proof | Native ABI/inheritance/super/delegate cases và device parity. |
+| Patch 4A — captured readers | PARTIAL theo scheme/consumer | [4A.1](PATCH-4A-1-runtime-reader-core.md), [4A.2](PATCH-4A-2-captured-runtime-consumers.md); RootHide dùng captured authority ở các consumer đã chuyển, rootful còn live readers có chủ đích | R2-01: chốt authority và guarantee từng consumer; không tự chuyển rootful sang authority khác trong Đợt 1. |
+| Patch 4B — single publisher / distribution | IMPLEMENTED cho pipeline được mô tả; end-to-end acceptance còn mở | [4B](PATCH-4B-runtime-publisher.md): ownership, epoch/revision, structured result/retry | Latest native multi-process/fault logs và device container/permissions/revocation/convergence. |
+| Patch 4C — source writers / lifecycle / Reset | PARTIAL | [Manifest](runtime-source-writers.json) vẫn `4C.2H5S-partial`; nhiều adapter đã enrolled | R2-01/R2-02: tám nhóm nguồn chưa enrolled toàn phần, lifecycle và publication boundaries. |
+| Patch 5A–5E — iOS/UA/SystemVersion/App Version | IMPLEMENTED cho các boundary đã mô tả | [5A](PATCH-5A-ios-reporting-cache-and-policy.md), [5B](PATCH-5B-ua-policy-and-main-thread-sync.md), [5C](PATCH-5C-ua-adapter-delegation-and-request-fast-path.md), [5D](PATCH-5D-system-version-read-boundaries.md), [5E](PATCH-5E-app-version-source-and-dictionary-boundaries.md) | Native results đúng candidate; scope/toggle/profile, CF lifetime, UIKit/WebKit compatibility và profiling. |
+| Patch 6 — location semantics / network timestamps / DNS defense | Các mục chính IMPLEMENTED; toàn manager chưa đóng | [6A](PATCH-6A-location-semantics-and-geocoder-dispatch.md), [H6W](PATCH-4C-2H6W-network-hook-signal-and-read-state.md), [2B](PATCH-2B-domain-transport-boundaries.md) | Active GPS/location parity và actual runtime class/ABI; không suy ra manager thread-safe toàn bộ. |
+| Patch 7 — path movement | CLOSED_SCOPE: DEFERRED_COMPATIBILITY | [Quyết định 7A](PATCH-7A-movement-scope-decision.md); chưa tìm thấy activation caller ngoài implementation trong source đã tìm | Không sửa/retire trong candidate này; finding MVT-01…06 deferred, mở lại nếu có caller/evidence hoặc yêu cầu hỗ trợ. |
+| Patch 8A–8H — registry/loader, Theme, logging, domain, Pasteboard, UserDefaults | IMPLEMENTED từng boundary; mục tiêu performance tổng thể PARTIAL | Báo cáo [8A](PATCH-8A-native-provider-registry-and-dispatch.md), [8B](PATCH-8B-native-installation-and-loader-boundaries.md), [8C](PATCH-8C-theme-cache-and-trait-boundaries.md), [8D](PATCH-8D-theme-enablement-packets.md), [8E](PATCH-8E-log-registry-and-diagnostic-boundaries.md), [8F](PATCH-8F-domain-matcher-and-settings-packets.md), [8G](PATCH-8G-pasteboard-native-boundaries-and-hook-surface.md), [8H](PATCH-8H-user-defaults-getter-and-traversal-boundaries.md) | Native/latest package/device evidence và R4 profiling. Không có benchmark đủ để ký performance improvement tổng thể. |
+| RootHide cold bootstrap / dependency | Fix IMPLEMENTED; VERIFIED_DEVICE_LIMITED trong lịch sử | [Bootstrap](ROOTHIDE-cold-bootstrap-regression.md): user xác nhận iOS 15.8.8/AIDA64; [dependency](ROOTHIDE-package-injector-dependency.md) | Bảo toàn synchronous cold priming / ElleKit, nghiệm thu lại trên artifact mới. |
+| Final release | NOT_READY | [Release checklist](../Phase-10-release-checklist.md) còn device/release-owner sign-off | R3 + R4 và các mục R2 chưa đóng; ghi commit, package hash và evidence trước khi ký. |
+
+Patch 8H có trong baseline nhưng chưa có xác nhận native/package riêng cho `c8d08d0` được thu thập ở lượt đối soát này. Không truy vấn CI live hoặc tự suy diễn kết quả từ commit message.
+
+## 3. Snapshot manifest và công việc Đợt 2
+
+Manifest hiện có **19 nhóm nguồn: 11 enrolled, 7 partial, 1 external-or-legacy**. Có **25 writer records: 19 enrolled, 1 enrolled-for-update, 4 partial, 1 external**. Đây là kiểm kê contract, không phải thống kê bug hay tỷ lệ hoàn thành. Giữ nguyên manifest đến khi có code/evidence tương ứng.
+
+| Nhóm nguồn chưa đóng | Trạng thái hiện tại | Phải chốt trong R2-01 / R2-02 |
+|---|---|---|
+| `activeSelection`, `legacySelection` | partial | Canonical/legacy pair cùng receipts, profile create/switch/delete/recovery và nơi đọc/ghi còn ngoài boundary. |
+| `tlinkSettings` | partial | Cooperating source writes so với defaults/mirrors và reader precedence; partial group khác với adapter settings/scope đã enrolled. |
+| `securitySettings` | partial | `security-store`, `security-direct`, legacy suite và `cfprefsd`: một authority rõ cho từng field/reader, không hứa private lock serialize external daemon. |
+| `profileSettings` | external-or-legacy | `<profile>/settings.plist` không phải `WeaponX/settings.plist`; xác định compatibility input, không tự nhận đã migrate producer không tìm thấy. |
+| `deviceIDs` | partial | Kiểm kê producer/repair/seed/migration còn lại và boundary capture/commit/publication của active consumers. |
+| `networkSettings`, `carrierDetails` | partial | Tách adapter Network đã enrolled khỏi profile lifecycle/remaining producers; chốt consistency source tuple và legacy reads. |
+
+Mỗi record còn mở phải kết thúc bằng một trong ba disposition có bằng chứng: **FIX + test**, **đã được code hiện tại bao phủ + evidence**, hoặc **giới hạn compatibility cụ thể, không mở rộng guarantee**. Chỉ đổi nhãn thành limitation không đủ để đóng một bug correctness/stability trong flow đang hỗ trợ. Nếu một guarantee của plan gốc được thu hẹp, ghi rõ vào quyết định phạm vi; không đánh dấu full Patch 4 complete.
+
+## 4. Phạm vi candidate được chốt
+
+Bắt buộc bảo vệ các flow hiện có: scoped/unscoped parity, rootful và RootHide package/injection, toggle/profile changes, version/identity/hardware reporting, domain cancellation/transport, active location/delegate/geocoder, Theme/Pasteboard/UserDefaults, profile create/switch/delete/Reset và publisher/source failure handling. Các lỗi High/Critical hoặc regression có bằng chứng trong các flow này phải được xử lý trước release.
+
+Active GPS pinning, toggle, jitter/position variation và snapshot/location/sensor projections **vẫn trong phạm vi**. Việc hoãn path movement không cho phép bỏ qua bug ở active LocationSpoofingManager, source/cache/scope của nó. Legacy simulator là subsystem khác dùng chung manager; không xóa manager hoặc transportation settings để “retire movement”.
+
+Giới hạn không tự mở rộng trong đợt chốt:
+
+- Không thêm tính năng path movement, endpoint/IPC mới, schema mới, OS/process support mới hoặc micro-optimization không có evidence. Không đổi value/scope/source policy chỉ để refactor.
+- Không hứa transaction bao mọi raw writer/`cfprefsd`, atomic update tất cả container mirrors, immediate revocation khi target lỗi I/O, power-loss durability, hoặc hot image unload. Các behavior/failure paths đang hỗ trợ vẫn phải được test; phát hiện stale enablement trái policy hoặc data loss không được miễn bằng dòng giới hạn này.
+- Không yêu cầu xóa mọi synchronous I/O hay mọi allocation để release. R4 phải đo và chỉ sửa bottleneck/regression thực tế; cold work có lý do được giữ nếu có bằng chứng chấp nhận.
+- [Backup/Restore Hardening](../backup-restore-hardening/STATUS.md) là chương trình riêng, hiện TASK-4.4 READY; không triển khai tiếp roadmap đó từ danh sách audit này. Existing helper/legacy restore acceptance vẫn là gate của package, không phải xác nhận toàn roadmap đã hoàn tất.
+- Không merge/publish/deploy hoặc restart/terminate app trong phạm vi Đợt 1.
+
+Phạm vi trên không phải tuyên bố “audit toàn bộ source đã hoàn tất”. Simulator deferred, những authority guarantees còn partial và các giới hạn đã nêu phải được giữ trong kết luận release.
+
+## 5. Danh sách đóng việc có điểm kết thúc
+
+| ID | Đợt / ưu tiên | Trạng thái | Deliverable và điều kiện đóng |
+|---|---|---|---|
+| R1-01 | 1 | CLOSED_SCOPE | Bảng trạng thái tách code/CI/device; sửa tóm tắt plan lỗi thời; liên kết bằng chứng và manifest counts. |
+| R1-02 | 1 | CLOSED_SCOPE | Quyết định movement 7A, activation inventory, deferred findings và reopen triggers; giữ active location behavior. |
+| R1-03 | 1 | CLOSED_SCOPE | Scope/exception và R2–R4 exit criteria rõ ràng; không hạ gate hoặc ghi pass thiếu evidence. |
+| R2-01 | 2 / P1 | IN_PROGRESS — R2A/R2B | Authority/remaining writer-reader inventory cho tám nhóm nguồn ở mục 3; disposition từng entry, sửa gap có bằng chứng; cập nhật manifest chỉ sau verification. |
+| R2-02 | 2 / P1 | IN_PROGRESS — R2A/R2B | Lifecycle/source-to-cache/publication còn mở trong flow đang hỗ trợ: create/switch/delete/Reset, failure/absence/reentry/newer-writer/partial distribution; mỗi finding có reproducer/evidence, patch khi cần và test. Không hứa whole Reset rollback hoặc recursive cleanup retry. |
+| R2-03 | 2 / P1 | READY, chưa thực hiện | Tổng hợp open correctness/compatibility findings từ các báo cáo hiện có cho active hooks, gồm active GPS; gộp duplicates/superseded cases và đóng từng finding. Không coi mọi chữ “pending” lịch sử là một bug mới cần patch. |
+| R3-01 | 3 / bắt buộc | PENDING_EVIDENCE | CI compiler/native suites và extracted-package gates của đúng commit ở cả hai scheme; lưu run/lane/log/skip reasons và artifact SHA-256. Fix lỗi thật, không bỏ assertions để xanh. |
+| R3-02 | 3 / bắt buộc | PENDING_EVIDENCE | Device/package checklist, crash review, compatibility/scope parity và release-owner sign-off của đúng artifact. Mỗi failure phải có disposition; legacy bridge restart state ghi riêng. |
+| R4-01 | 4 / bắt buộc cho mục tiêu performance | PENDING_EVIDENCE | Same-device/same-workload before/after: launch, scroll/layout, request burst, profile/scope changes, idle; CPU/allocations/memory/I/O/wakeups/callback latency. Ghi noise/limits; không dùng test duration làm app benchmark. |
+| R4-02 | 4 / P2 khi evidence yêu cầu | NOT_STARTED | Chỉ tối ưu bottleneck R4-01 xác định, kiểm parity rồi đo lại; nếu không cần sửa, đóng bằng kết quả đo. Ký release sau R2/R3/R4 và checklist. |
+
+Chỉ bổ sung việc vào vòng chốt khi có High/Critical trong flow hỗ trợ, regression/reproducer, test/package/device failure hoặc profiling evidence. Code smell và enhancement không chặn gate chuyển backlog riêng có lý do. Điều này ngăn việc nối patch vô hạn mà vẫn giữ correctness trước optimization.
+
+## 6. Evidence CI / device phải thu thập
+
+Hiện workflow `.github/workflows/build-ios-arm.yml` có rootful `ARCHS=arm64` và RootHide `ARCHS=arm64` với Debian architecture `iphoneos-arm64e`. **Tên Debian package không chứng minh Mach-O có slice arm64e.** Makefile rootful mặc định `arm64 arm64e` nhưng không đủ để kết luận workflow đã compile cả hai.
+
+R3 phải ghi rõ slice thực tế và phạm vi phát hành. Nếu tuyên bố hỗ trợ binary arm64e thì phải bổ sung/thu thập CI tương ứng trước khi ký; Đợt 1 không sửa ARCHS hay packaging. Default deployment targets iOS 12 rootful / 15 RootHide cũng không chứng minh mọi iOS giữa các mốc đã pass trên thiết bị. `tests/phase10/release_matrix.json` là fixture model/spoof data, không phải danh sách thiết bị đã test.
+
+| Lane / kiểm tra | Evidence tối thiểu | Trạng thái hiện hành |
+|---|---|---|
+| Rootful native/build/package | Commit, compiler/native log, actual slices, package metadata/contents/entitlements, hash | PENDING_EVIDENCE cho candidate hiện tại. |
+| RootHide native/build/package | Như trên, thêm injector layout/ElleKit/dependency/root relocation | PENDING_EVIDENCE cho candidate hiện tại. |
+| RootHide iOS 15.8.8 / AIDA64 | Exact artifact + OS/jailbreak/runtime, cold launch/injection, OFF/unscoped/native values, ON/profile switch | Có user-confirmed recovery lịch sử; candidate mới chưa ký. |
+| Rootful device | Oldest advertised supported lane được chọn rõ, scope/toggles/profile/transport/location + install/upgrade/reinstall | PENDING_EVIDENCE; không tự điền OS/model chưa có. |
+| iPhone/iPad, extension, SpringBoard minimal, WebKit | Scope parity/profile soak và supported flows theo release checklist; ghi môi trường thực tế | PENDING_EVIDENCE; không bỏ iPad sign-off đang có trong checklist. |
+| Fresh/upgrade/reinstall, retired bridge, helper restore | Exact files/images/status, legacy `in_app` restore qua helper, controlled restart requirement | PENDING_EVIDENCE; file absence không phải unload proof. |
+
+Không điền tên người ký, CI URL, package hash hoặc kết quả device giả định. Các trường trống là missing evidence có chủ đích, không phải pass.
+
+## 7. Bằng chứng local và kết quả Đợt 1
+
+Baseline gần nhất được ghi trong [8H](PATCH-8H-user-defaults-getter-and-traversal-boundaries.md): **77/78 Python, 4/4 Node**, P3 **84/84**, source hardening và RootHide static/package gates pass. Suite retirement còn Git Bash `/c/Users/ADMIN: Permission denied` trên Windows; không coi là product crash và không miễn macOS migration/package gate. Đây là kết quả trước Đợt 1, không phải full suite mới vừa chạy.
+
+Đợt 1 kiểm tra reference/link/manifest consistency, movement activation inventory, production-byte preservation và `git diff --check`; chạy source hardening phù hợp thay đổi tài liệu. Không chạy lại full regression hay native chỉ vì sửa docs. Không đổi code, test suite, CI, source manifest hoặc backup roadmap status.
+
+Kết quả Đợt 1: **PASS** 184 local Markdown links trong bốn tài liệu, manifest counts/status, bảo toàn nhật ký patch và source-only hardening; `git diff --check` sạch. Tracked diff và file mới chỉ là bốn tài liệu. Inventory tokens start/calculate/stop/update path và defaults index chỉ nằm trong manager `.h/.m`; `init` không tạo path timer. Không nâng evidence này thành proof không có dynamic caller.
+
+Đợt 1 hoàn tất khi ba records R1 đóng và không có claim native/device/performance pass mới. Bước kế tiếp là R2-01–03; việc hoàn tất Đợt 1 không tự authorize publish hoặc ký release.
+
+
+## 8. Đợt 2A — selection ACK / frozen pair (2026-12-01)
+
+[Báo cáo R2A](PATCH-R2A-selection-admission-and-source-inventory.md) thêm initial writer/reader authority map cho tám nhóm nguồn và sửa hai khoảng trống: compatibility selection APIs trả ACK khi chỉ mới nested staging/defaults mirror trước outer commit; hai pair members serialize caller-owned mutable graph riêng nên có thể khác nhau. Hai APIs dùng standalone admission, input detach trước target/source callbacks, shared pair stage dùng cùng immutable record. Legacy wrappers/valid values/unknown plist fields/revision policy giữ nguyên.
+
+Manifest chỉ bổ sung file/entry-point/boundary evidence cho profile-lifecycle, **không đổi statuses/counts/rollout**. R2-01/R2-02 vẫn IN_PROGRESS; các nguồn/defaults/cfprefsd/live-reader/archive/cache guarantees khác chưa đóng, R2-03 chưa complete. R1 phạm vi và movement decision giữ nguyên; đây không phải code retirement hoặc thay authority RootHide/rootful.
+
+Local R2A: **78/79 Python + 4/4 Node**, source/RootHide static-package gates, 10 negative controls, extraction/CHECK, four compile/run recipe captures và diff checks pass; Keychain Windows failure giữ baseline. Native fixtures mới và existing profile/generation suites với helper mới chờ macOS CI. Không có performance benchmark hay device sign-off mới; thêm cold serialization được ghi rõ trong report.
+
+
+## 9. Đợt 2B — live active-selection reader (2026-12-01)
+
+[Báo cáo R2B](PATCH-R2B-active-selection-reader-authority.md) sửa discrepancy đã nêu ở R2A: PXActiveProfileID không còn đọc legacy chỉ vì canonical present nhưng invalid/unreadable. Chỉ ENOENT cho fallback; descriptor regular/bounded/no-follow/nonblocking read có cleanup, short-read/EINTR và observed identity checks; final canonical-absence probe bỏ legacy candidate nếu canonical vừa xuất hiện. Validator detach ID và reject NUL tường minh. Valid values/trim/legacy alias order, source paths và captured RootHide branch giữ nguyên; đây là failure-policy correction, không chuyển authority sang nguồn mới.
+
+R2-01 đóng discrepancy cho PXPaths reader family ở mức source + enrolled tests, **không đóng mọi raw parser hoặc field enrollment**. Canonical/legacy notes trong manifest được cập nhật nhưng statuses/counts/H5S-partial giữ nguyên. R2-02/R2-03 và full release vẫn mở. No-follow/32 MiB bound là giới hạn đọc được ghi rõ; không claim full namespace/linearizable/multi-file snapshot guarantee.
+
+Local: **79/80 Python + 4/4 Node**, source/RootHide static-package gates, 18 negative controls, 14 exact fragments, four compile/run recipe captures/diff/preservation pass; Keychain Windows failure như trước. New native tests và existing full-PXPaths suites chờ macOS CI. R2A implementation/fixtures/report và movement decision giữ nguyên. Chưa có actual performance hoặc device acceptance mới.

@@ -35,6 +35,8 @@ PHASE_TESTS = [
 ]
 EXTENDED_PYTHON_TESTS = [
     "scripts/test_profile_creation_flow.py",
+    "scripts/test_profile_selection_boundaries.py",
+    "scripts/test_active_profile_reader.py",
     "scripts/test_runtime_generation.py",
     "scripts/test_runtime_identifier_writers.py",
     "scripts/test_runtime_device_group_writers.py",

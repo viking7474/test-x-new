@@ -9,7 +9,11 @@ FOUNDATION_EXPORT NSString *PXProfilesPath(void);
 FOUNDATION_EXPORT NSString *PXCurrentProfileInfoPath(void);
 FOUNDATION_EXPORT NSString *PXLegacyActiveProfileInfoPath(void);
 FOUNDATION_EXPORT NSString *PXProfileDeletionJournalPath(void);
+/// Trims surrounding whitespace; rejects unsafe path components, including NUL.
 FOUNDATION_EXPORT NSString * _Nullable PXValidatedProfileID(id _Nullable value);
+/// Canonical presence is authoritative. Only confirmed absence permits legacy
+/// ProfileId/currentProfileId fallback; malformed/unreadable selection returns nil.
+/// This live read does not acquire source/lifecycle ownership or create files.
 FOUNDATION_EXPORT NSString * _Nullable PXActiveProfileID(void);
 FOUNDATION_EXPORT NSString * _Nullable PXProfileRootPath(NSString * _Nullable profileID);
 FOUNDATION_EXPORT NSString * _Nullable PXProfileIdentityPath(NSString * _Nullable profileID);

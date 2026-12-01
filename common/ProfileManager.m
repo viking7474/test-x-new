@@ -1707,6 +1707,8 @@ static NSSet<Class> *PXProfileArchiveClasses(void) {
     if (!NSThread.isMainThread) {
         if (error) *error = [NSError errorWithDomain:@"WeaponXProfileError" code:23 userInfo:@{NSLocalizedDescriptionKey: @"Profile selection writes require main"}]; return NO;
     }
+    info = PXCopyRuntimeProfileSelectionRecord(info, error);
+    if (!info) return NO;
     __attribute__((objc_precise_lifetime)) PXProfileLifecycleLease *lease = [PXProfileLifecycleLease acquireInDirectory:self.profilesDirectory error:error];
     if (!lease || !PXRequireNoPendingProfileDeletion(error)) return NO;
     if (![info isKindOfClass:NSDictionary.class] || !PXValidatedProfileID(info[@"ProfileId"])) {
@@ -1719,7 +1721,7 @@ static NSSet<Class> *PXProfileArchiveClasses(void) {
     }
     NSMutableDictionary *revisioned = [info mutableCopy];
     revisioned[@"SelectionRevision"] = NSUUID.UUID.UUIDString;
-    return PXPerformRuntimeSourceWrite(^BOOL(PXRuntimeSourceTransaction *tx, NSError **writeError) {
+    return PXPerformStandaloneRuntimeSourceWrite(^BOOL(PXRuntimeSourceTransaction *tx, NSError **writeError) {
         return PXStageRuntimeProfileSelection(tx, revisioned, PXCurrentProfileInfoPath(), PXLegacyActiveProfileInfoPath(), writeError);
     }, error);
 }
@@ -1803,7 +1805,9 @@ static NSSet<Class> *PXProfileArchiveClasses(void) {
     }
     NSDictionary *info = @{ @"ProfileId": [profile.profileId copy], @"ProfileName": profile.name ?: @"",
         @"Description": profile.shortDescription ?: @"", @"LastSelected": NSDate.date, @"SelectionRevision": NSUUID.UUID.UUIDString };
-    BOOL committed = PXPerformRuntimeSourceWrite(^BOOL(PXRuntimeSourceTransaction *tx, NSError **writeError) {
+    info = PXCopyRuntimeProfileSelectionRecord(info, error);
+    if (!info) return NO;
+    BOOL committed = PXPerformStandaloneRuntimeSourceWrite(^BOOL(PXRuntimeSourceTransaction *tx, NSError **writeError) {
         NSDictionary *expected = PXReadRuntimeProfileSelection(tx, PXCurrentProfileInfoPath(), PXLegacyActiveProfileInfoPath(), writeError);
         if (!expected) return NO;
         NSDictionary *central = expected[PXCurrentProfileInfoPath()], *legacy = expected[PXLegacyActiveProfileInfoPath()];

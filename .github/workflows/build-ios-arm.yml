@@ -38,6 +38,12 @@ jobs:
       - name: Test native NSURLSession domain-blocking lifecycle
         run: python3 scripts/test_domain_task_lifecycle.py --native
 
+      - name: Test native active profile presence and path reader boundaries
+        run: python3 scripts/test_active_profile_reader.py --native
+
+      - name: Test native profile selection admission and frozen pair boundaries
+        run: python3 scripts/test_profile_selection_boundaries.py --native
+
       - name: Test native diagnostic registry and sink boundaries
         run: python3 scripts/test_logging_boundaries.py --native
 

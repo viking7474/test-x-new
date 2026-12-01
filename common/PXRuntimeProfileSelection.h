@@ -1,5 +1,9 @@
 #import "PXRuntimeSourceStore.h"
 NS_ASSUME_NONNULL_BEGIN
+/// Detach one property-list record before target checks or either pair write.
+/// Keeps unknown property-list fields; malformed records fail without staging.
+FOUNDATION_EXPORT NSDictionary * _Nullable PXCopyRuntimeProfileSelectionRecord(NSDictionary *info,
+    NSError * _Nullable * _Nullable error);
 /// Stage a canonical/legacy selection pair. No defaults, callbacks or notifications.
 FOUNDATION_EXPORT BOOL PXStageRuntimeProfileSelection(PXRuntimeSourceTransaction *transaction,
     NSDictionary *info, NSString *centralPath, NSString *legacyPath, NSError * _Nullable * _Nullable error);

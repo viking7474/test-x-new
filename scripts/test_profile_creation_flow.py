@@ -548,7 +548,9 @@ def source_contracts():
     assert 'PXStageRuntimeCarrier(tx, identity, network[@"carrier"]' in stage
     assert 'network[@"ipv6"], YES, now' in stage
     pair = read('common/PXRuntimeProfileSelection.m')
-    assert 'setDictionary:info atPath:centralPath' in pair and 'setDictionary:info atPath:legacyPath' in pair
+    pair_stage = writers.method(pair, 'BOOL PXStageRuntimeProfileSelection(PXRuntimeSourceTransaction *tx, NSDictionary *info,\n    NSString *centralPath, NSString *legacyPath, NSError **error)')
+    assert pair_stage.index('PXCopyRuntimeProfileSelectionRecord(info, error)') < pair_stage.index('setDictionary:frozen atPath:centralPath')
+    assert 'setDictionary:frozen atPath:legacyPath' in pair_stage
     activation = writers.method(source, '- (BOOL)activateProfile:(Profile *)profile expectedSelection:(NSDictionary *)expected generation:(PXCommittedRuntimeGeneration *)generation error:(NSError **)error')
     assert 'PXStageRuntimeProfileSelectionIfUnchanged' in activation and 'PXRuntimeGenerationMatchesProof' in activation
     assert 'PXStageRuntimeGenerationSettings' in activation

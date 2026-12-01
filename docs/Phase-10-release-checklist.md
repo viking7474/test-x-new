@@ -1,5 +1,7 @@
 # Phase 10 release checklist
 
+Audit closure status as of 2026-12-01: [current scope, evidence and R2–R4 gates](audit-implementation/AUDIT-CLOSURE-STATUS-2026-12-01.md). Existing checked machine items describe gate wiring/contracts; they are not proof that a new candidate has passed CI, physical-device testing or profiling. The model/iOS fixture matrix is not a tested-device list, and subprocess duration budgets are not application performance measurements. Retained legacy path movement is [deferred compatibility](audit-implementation/PATCH-7A-movement-scope-decision.md), not a signed-off feature; active GPS/location acceptance remains required.
+
 ## Machine-verifiable sign-off
 
 - [x] Phase 2–9 static regression suites are included in the release gate.
