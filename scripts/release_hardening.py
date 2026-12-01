@@ -54,6 +54,7 @@ EXTENDED_PYTHON_TESTS = [
     "scripts/test_system_version_boundaries.py",
     "scripts/test_app_version_boundaries.py",
     "scripts/test_pasteboard_boundaries.py",
+    "scripts/test_user_defaults_boundaries.py",
     "scripts/test_runtime_artifact_preparation.py",
     "scripts/test_runtime_identity_preparation.py",
     "scripts/test_runtime_source_transactions.py",

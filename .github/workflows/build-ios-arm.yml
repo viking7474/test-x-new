@@ -47,6 +47,9 @@ jobs:
       - name: Test native Pasteboard boundary facades and count state
         run: python3 scripts/test_pasteboard_boundaries.py --native
 
+      - name: Test native UserDefaults dispatch and collection boundaries
+        run: python3 scripts/test_user_defaults_boundaries.py --native
+
       - name: Test native Theme cache and trait boundaries
         run: python3 scripts/test_theme_boundaries.py --native
 

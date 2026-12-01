@@ -25,53 +25,39 @@ NSString *PXDeviceModelUIDeviceFamily(NSString *spoofedModel, NSString *original
 #pragma mark - UserDefaults
 
 BOOL PXUserDefaultsLooksLikeUUIDString(NSString *str) {
-    if (!str || str.length < 32) return NO;
-    // Standard UUID format with dashes
-    if (str.length == 36) {
-        return [str rangeOfString:@"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                          options:NSRegularExpressionSearch].location != NSNotFound;
+    @try {
+    if (![str isKindOfClass:[NSString class]]) return NO;
+    NSUInteger length = str.length;
+    if (length != 32 && length != 36) return NO;
+    for (NSUInteger i = 0; i < length; i++) {
+        unichar c = [str characterAtIndex:i];
+        if (length == 36 && (i == 8 || i == 13 || i == 18 || i == 23)) {
+            if (c != '-') return NO;
+        } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return NO;
     }
-    // UUID without dashes (32 hex chars)
-    if (str.length == 32) {
-        return [str rangeOfString:@"^[0-9a-fA-F]{32}$"
-                          options:NSRegularExpressionSearch].location != NSNotFound;
-    }
-    return NO;
+    return YES;
+    } @finally { str=nil; }
 }
 
 BOOL PXUserDefaultsIsUUIDKey(NSString *key) {
-    if (!key) return NO;
-
-    NSString *lowercaseKey = [key lowercaseString];
-
-    // Strict UUID-related key patterns only
-    NSArray *uuidPatterns = @[
-        @"uuid", @"udid",
-        @"deviceuuid", @"device_uuid", @"device-uuid",
-        @"uniqueid", @"unique-id", @"unique_id",
-        @"vendorid", @"vendor-id", @"vendor_id",
-        @"idfa", @"idfv", @"adid", @"advertisingid", @"advertising_id",
-        @"installationid", @"installation_id"
-    ];
-
-    // Check for exact matches only
-    for (NSString *pattern in uuidPatterns) {
-        if ([lowercaseKey isEqualToString:pattern]) {
-            return YES;
-        }
-    }
-
-    // Check for common suffixes with separators
-    NSArray *strictSuffixes = @[@"uuid", @"udid", @"idfv", @"idfa"];
-    for (NSString *suffix in strictSuffixes) {
-        if ([lowercaseKey hasSuffix:[@"." stringByAppendingString:suffix]] ||
-            [lowercaseKey hasSuffix:[@"-" stringByAppendingString:suffix]] ||
-            [lowercaseKey hasSuffix:[@"_" stringByAppendingString:suffix]]) {
-            return YES;
-        }
-    }
-
-    return NO;
+    NSString *lowercaseKey = nil;
+    @try {
+        if (![key isKindOfClass:[NSString class]]) return NO;
+        lowercaseKey = [key lowercaseString];
+        static NSString * const patterns[] = {
+            @"uuid", @"udid", @"deviceuuid", @"device_uuid", @"device-uuid", @"uniqueid", @"unique-id", @"unique_id",
+            @"vendorid", @"vendor-id", @"vendor_id", @"idfa", @"idfv", @"adid", @"advertisingid", @"advertising_id", @"installationid", @"installation_id"
+        };
+        for (NSUInteger i = 0; i < sizeof(patterns)/sizeof(patterns[0]); i++)
+            if ([lowercaseKey isEqualToString:patterns[i]]) return YES;
+        static NSString * const suffixes[] = {
+            @".uuid", @"-uuid", @"_uuid", @".udid", @"-udid", @"_udid",
+            @".idfv", @"-idfv", @"_idfv", @".idfa", @"-idfa", @"_idfa"
+        };
+        for (NSUInteger i = 0; i < sizeof(suffixes)/sizeof(suffixes[0]); i++)
+            if ([lowercaseKey hasSuffix:suffixes[i]]) return YES;
+        return NO;
+    } @finally { key=nil;lowercaseKey=nil; }
 }
 
 #pragma mark - Pasteboard
