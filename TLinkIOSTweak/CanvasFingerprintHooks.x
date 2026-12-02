@@ -1335,37 +1335,102 @@ static void PXInstallDocumentStartSpoofScripts(WKUserContentController *controll
     }
 }
 
-static void PXStageDocumentStartScriptsForExistingWebViews(void) {
-    PX_RUNTIME_READ_OPERATION;
-    void (^stageBlock)(void) = ^{
-    PX_RUNTIME_READ_OPERATION;
-        UIApplication *application = [UIApplication sharedApplication];
+// The scheduler lock protects only a pending bit, never UIKit or providers.
+// Running is main-thread-only. A reentrant request gets a fresh queued pass,
+// rather than recursively walking with the current operation's captured view.
+static os_unfair_lock gCanvasStageScheduleLock = OS_UNFAIR_LOCK_INIT;
+static BOOL gCanvasStageQueued, gCanvasStageRunning, gCanvasStageAgain;
+
+static BOOL PXCanvasExchangeStageQueued(BOOL queued) {
+    os_unfair_lock_lock(&gCanvasStageScheduleLock);
+    BOOL previous = gCanvasStageQueued;
+    gCanvasStageQueued = queued;
+    os_unfair_lock_unlock(&gCanvasStageScheduleLock);
+    return previous;
+}
+
+static void PXStageDocumentStartScriptsForExistingWebViews(void);
+
+static void PXQueueCanvasDocumentStartStage(void) {
+    // No UI objects or runtime snapshots are captured before execution.
+    if (PXCanvasExchangeStageQueued(YES)) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        PXCanvasExchangeStageQueued(NO);
+        PXStageDocumentStartScriptsForExistingWebViews();
+    });
+}
+
+static void PXRunCanvasDocumentStartStage(void) {
+    if (![NSThread isMainThread] || gCanvasStageRunning) return;
+    gCanvasStageRunning = YES;
+    UIApplication *application = nil;
+    NSArray *windows = nil, *children = nil;
+    NSMutableArray *stack = nil;
+    NSHashTable *visited = nil;
+    UIView *view = nil;
+    WKWebViewConfiguration *configuration = nil;
+    WKUserContentController *controller = nil;
+    @try {
+        PX_RUNTIME_READ_OPERATION;
+        application = [UIApplication sharedApplication];
         if (!application) return;
-
-        NSMutableArray<UIWindow *> *windows = [PXApplicationWindows() mutableCopy];
-
-        for (UIWindow *window in windows) {
-            NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:window];
+        windows = [PXApplicationWindows() copy];
+        stack = [NSMutableArray new];
+        // Identity, not UIView hash/isEqual:. Strong entries also prevent address
+        // reuse if application callbacks detach nodes during this one traversal.
+        visited = [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
+        if (!stack || !visited) return;
+        for (NSUInteger w = 0; w < windows.count; w++) {
+            [stack addObject:windows[w]];
             while (stack.count > 0) {
-                UIView *view = stack.lastObject;
+                view = stack.lastObject;
                 [stack removeLastObject];
-                if ([view isKindOfClass:[WKWebView class]]) {
-                    WKWebView *webView = (WKWebView *)view;
-                    // Stage only document-start scripts. Never evaluate fingerprint
-                    // installers/config updates into a live document; this preserves
-                    // the existing pre-navigation injection contract.
-                    PXInstallDocumentStartSpoofScripts(webView.configuration.userContentController);
-                }
-                [stack addObjectsFromArray:view.subviews];
+                @try {
+                    if (![view isKindOfClass:[UIView class]] || [visited containsObject:view]) continue;
+                    [visited addObject:view];
+                    @try {
+                        if ([view isKindOfClass:[WKWebView class]]) {
+                            configuration = [(WKWebView *)view configuration];
+                            controller = configuration.userContentController;
+                            // Future documents only; never evaluate into a live page.
+                            PXInstallDocumentStartSpoofScripts(controller);
+                        }
+                    } @catch (__unused NSException *exception) {
+                        // Optional staging failed for this node. Its children and
+                        // other windows can still be staged during this pass.
+                    } @finally { controller = nil; configuration = nil; }
+                    @try {
+                        children = [view.subviews copy];
+                        for (NSUInteger i = 0; i < children.count; i++) [stack addObject:children[i]];
+                    } @catch (__unused NSException *exception) {
+                        // A failed subviews accessor only loses this subtree.
+                    } @finally { children = nil; }
+                } @finally { view = nil; }
             }
         }
-    };
-
-    if ([NSThread isMainThread]) {
-        stageBlock();
-    } else {
-        dispatch_async(dispatch_get_main_queue(), stageBlock);
+    } @catch (__unused NSException *exception) {
+        // Discovery/allocation failure must not escape a notification/GCD callback.
+        // Direct construction/getter hooks retain their original exception behavior.
+    } @finally {
+        controller = nil; configuration = nil; view = nil; children = nil;
+        stack = nil; visited = nil; windows = nil; application = nil;
+        gCanvasStageRunning = NO;
+        if (gCanvasStageAgain) {
+            gCanvasStageAgain = NO;
+            PXQueueCanvasDocumentStartStage();
+        }
     }
+}
+
+static void PXStageDocumentStartScriptsForExistingWebViews(void) {
+    if ([NSThread isMainThread]) {
+        // A nested run loop may consume the pending callback while walking.
+        // Defer its replacement until finally; never spin that nested queue.
+        if (gCanvasStageRunning) { gCanvasStageAgain = YES; return; }
+        PXRunCanvasDocumentStartStage();
+        return;
+    }
+    PXQueueCanvasDocumentStartStage();
 }
 
 #pragma mark - WKWebView Configuration Hooks

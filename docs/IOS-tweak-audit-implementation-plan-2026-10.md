@@ -1,7 +1,7 @@
 # Kế hoạch triển khai sau audit iOS tweak
 
 Ngày chốt: 2026-10-24. Baseline source: `b0d35c6`.
-Cập nhật đối soát: **2026-12-01**, baseline `c8d08d0` (gồm Patch 8H). **Đợt 1 CLOSED_SCOPE; Đợt 2 IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H); toàn chương trình PARTIAL; release NOT_READY.**
+Cập nhật đối soát: **2026-12-01**, baseline `c8d08d0` (gồm Patch 8H). **Đợt 1 CLOSED_SCOPE; Đợt 2 IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H/R2I); toàn chương trình PARTIAL; release NOT_READY.**
 
 Bảng trạng thái có thẩm quyền hiện tại: [Audit closure status](audit-implementation/AUDIT-CLOSURE-STATUS-2026-12-01.md). Tách rõ implementation, bằng chứng CI/package và device acceptance; các mục “pending” trong nhật ký patch bên dưới phản ánh thời điểm viết, không tự động là trạng thái hiện tại. Không suy ra tỷ lệ hoàn thành từ số patch hoặc assertion.
 
@@ -298,7 +298,7 @@ Thứ tự thiết kế ban đầu: `Patch 1 -> 2 -> 3 -> 4A/4B/4C -> 5 -> 6 -> 
 Các đợt chốt hiện tại có ID/exit criteria tại [bảng closure](audit-implementation/AUDIT-CLOSURE-STATUS-2026-12-01.md):
 
 1. **Đợt 1 — CLOSED_SCOPE:** trạng thái/evidence, scope và movement decision. Không có thay đổi runtime.
-2. **Đợt 2 — IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H):** R2-01 authority/remaining writers-readers; R2-02 lifecycle/publication; R2-03 disposition open correctness/compatibility findings trong các flow đang hỗ trợ. Chỉ sửa gap có evidence, không mở refactor vô hạn.
+2. **Đợt 2 — IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H/R2I):** R2-01 authority/remaining writers-readers; R2-02 lifecycle/publication; R2-03 disposition open correctness/compatibility findings trong các flow đang hỗ trợ. Chỉ sửa gap có evidence, không mở refactor vô hạn.
 3. **Đợt 3 — PENDING_EVIDENCE:** R3-01 latest native/build/package logs và actual architecture; R3-02 device/package/sign-off đúng commit/artifact.
 4. **Đợt 4 — PENDING_EVIDENCE:** R4-01 profiling trước/sau, R4-02 tối ưu theo dữ liệu nếu cần, regression rồi release sign-off.
 
@@ -839,6 +839,12 @@ New exact 14-body fixture link real decoder/schema/FNV và controlled dependenci
 [Báo cáo R2H](audit-implementation/PATCH-R2H-canvas-cache-reset-lifecycle.md), baseline bd53646, thêm immutable map/epoch admission để old decision/session candidates không republish sau clear/reset. Lookup/boxing/copy/release displaced graph ra ngoài mutex; producer TLS/cleanup và frozen keys chống callback reentry. Giữ rootful 300s exclusive TTL với continuous raw clock, RootHide captured decision bỏ unused cache work, seed range/session rotation policy; repeated reset bound có neutral uncached fallback được ghi rõ. Chỉ bỏ obsolete cache-init call trong ctor, giữ bootstrap/admission/observers/%init và R2C–R2G code.
 
 New 10-body native matrix × bốn scheme/ARC pairs; local 84/85 Python + 5/5 Node và source/RootHide/20 negatives/extraction/CHECK/recipe/preservation/diff pass. Keychain Git Bash permission baseline vẫn còn, native/compiler/device/performance pending. UI traversal/lifetime/order/offscreen P1 là mục kế tiếp; copy/CAS contention và script history chưa đóng. Không nâng manifest 19/25/statuses/H5S-partial hay full source/publication/release guarantee.
+
+#### R2I — Canvas notification traversal / main-queue lifecycle (2026-12-02)
+
+[Báo cáo R2I](audit-implementation/PATCH-R2I-canvas-notification-traversal.md), baseline eb411df, cô lập optional node/discovery exceptions và finally cleanup walker roots; normal main admission vẫn inline, reentry deferred một follow-up sau cleanup. Background burst coalescing dùng pending-bit mutex, nested run loop không requeue spin khi outer walk active; job không capture UI/snapshot trước execution. Identity visited table/copy child arrays giữ fixed-graph traversal, với extra O(V) strong retention cần đo.
+
+R2F–H owner/settings/cache/refresh, scripts/hooks/%orig, document-start policy, source authority và synchronous RootHide bootstrap/package giữ nguyên. Actual discovery-helper/offscreen/global/live revocation/script history/continuous storm limits vẫn mở; không ký full Canvas hoặc latency guarantee. Local **85/86 Python + 5/5 Node**, source/RootHide gates/negative controls/exact extraction/recipes/preservation/diff pass; Keychain Windows baseline failure và native/Logos/Theos/device/R4 evidence pending. Manifest counts/statuses/H5S-partial, movement decision và release NOT_READY không đổi. R2-03 tiếp theo đối soát active GPS đang hỗ trợ; không mở movement simulation hoặc Backup/Restore roadmap.
 
 ## 6. Tóm tắt lịch sử trước đối soát Đợt 1
 

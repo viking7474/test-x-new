@@ -125,6 +125,9 @@ jobs:
       - name: Canvas decision and session cache lifecycle
         run: python3 scripts/test_canvas_cache_lifecycle.py --native
 
+      - name: Canvas notification traversal and main-queue lifecycle
+        run: python3 scripts/test_canvas_notification_traversal.py --native
+
       - name: Test native UA hook delegation and request fast path
         run: python3 scripts/test_ua_hook_dispatch.py --native
 

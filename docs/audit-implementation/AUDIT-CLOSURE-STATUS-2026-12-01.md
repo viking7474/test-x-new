@@ -2,7 +2,7 @@
 
 Baseline đối soát: `c8d08d0` (gồm Patch 8H); working tree sạch trước Đợt 1. Tài liệu này là bảng trạng thái hiện hành của [plan audit](../IOS-tweak-audit-implementation-plan-2026-10.md). Các báo cáo patch và xác nhận build cũ là lịch sử bằng chứng, không tự động ký nghiệm thu candidate mới.
 
-**Đợt 1: CLOSED_SCOPE. Đợt 2: IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H). Toàn chương trình: PARTIAL. Release gate: NOT_READY.** Đợt 1 chỉ sửa tài liệu, không sửa executable code, hook, build flags hoặc manifest enrollment.
+**Đợt 1: CLOSED_SCOPE. Đợt 2: IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H/R2I). Toàn chương trình: PARTIAL. Release gate: NOT_READY.** Đợt 1 chỉ sửa tài liệu, không sửa executable code, hook, build flags hoặc manifest enrollment.
 
 ## 1. Quy tắc ghi nhận tiến độ
 
@@ -75,8 +75,8 @@ Phạm vi trên không phải tuyên bố “audit toàn bộ source đã hoàn 
 | R1-02 | 1 | CLOSED_SCOPE | Quyết định movement 7A, activation inventory, deferred findings và reopen triggers; giữ active location behavior. |
 | R1-03 | 1 | CLOSED_SCOPE | Scope/exception và R2–R4 exit criteria rõ ràng; không hạ gate hoặc ghi pass thiếu evidence. |
 | R2-01 | 2 / P1 | IN_PROGRESS — R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H | Authority/remaining writer-reader inventory cho tám nhóm nguồn ở mục 3; disposition từng entry, sửa gap có bằng chứng; cập nhật manifest chỉ sau verification. |
-| R2-02 | 2 / P1 | IN_PROGRESS — R2A/R2B/R2H | Lifecycle/source-to-cache/publication còn mở trong flow đang hỗ trợ: create/switch/delete/Reset, failure/absence/reentry/newer-writer/partial distribution; mỗi finding có reproducer/evidence, patch khi cần và test. Không hứa whole Reset rollback hoặc recursive cleanup retry. |
-| R2-03 | 2 / P1 | IN_PROGRESS — security-reader/Web/cache cohort R2D/R2E/R2F/R2G/R2H | Tổng hợp open correctness/compatibility findings từ các báo cáo hiện có cho active hooks, gồm active GPS; gộp duplicates/superseded cases và đóng từng finding. Không coi mọi chữ “pending” lịch sử là một bug mới cần patch. |
+| R2-02 | 2 / P1 | IN_PROGRESS — R2A/R2B/R2H/R2I | Lifecycle/source-to-cache/publication còn mở trong flow đang hỗ trợ: create/switch/delete/Reset, failure/absence/reentry/newer-writer/partial distribution; mỗi finding có reproducer/evidence, patch khi cần và test. Không hứa whole Reset rollback hoặc recursive cleanup retry. |
+| R2-03 | 2 / P1 | IN_PROGRESS — security-reader/Web/cache/traversal cohort R2D/R2E/R2F/R2G/R2H/R2I | Tổng hợp open correctness/compatibility findings từ các báo cáo hiện có cho active hooks, gồm active GPS; gộp duplicates/superseded cases và đóng từng finding. Không coi mọi chữ “pending” lịch sử là một bug mới cần patch. |
 | R3-01 | 3 / bắt buộc | PENDING_EVIDENCE | CI compiler/native suites và extracted-package gates của đúng commit ở cả hai scheme; lưu run/lane/log/skip reasons và artifact SHA-256. Fix lỗi thật, không bỏ assertions để xanh. |
 | R3-02 | 3 / bắt buộc | PENDING_EVIDENCE | Device/package checklist, crash review, compatibility/scope parity và release-owner sign-off của đúng artifact. Mỗi failure phải có disposition; legacy bridge restart state ghi riêng. |
 | R4-01 | 4 / bắt buộc cho mục tiêu performance | PENDING_EVIDENCE | Same-device/same-workload before/after: launch, scroll/layout, request burst, profile/scope changes, idle; CPU/allocations/memory/I/O/wakeups/callback latency. Ghi noise/limits; không dùng test duration làm app benchmark. |
@@ -183,3 +183,13 @@ Rootful TTL vẫn exclusive 300s nhưng dùng continuous monotonic raw clock, kh
 Native fixture mới extract 10 bodies, real Foundation/mutex/GCD và controlled clock/RNG/provider/factory/stage dependencies; bốn scheme × ARC compile/run pairs. Local **84/85 Python + 5/5 Node**, source/RootHide gates, 20 negative controls/CHECK/extraction/recipe/preservation/diff pass. Keychain Git Bash permission failure còn baseline. Windows chưa native compile/run; sleep/wake/actual source/Darwin/UIKit/Logos/Theos/device/performance còn pending.
 
 P1 kế tiếp là UI notification traversal/lifetime/ordering/offscreen coverage; cache contention/copy cost và R2F script-history bounds còn cần R4/design evidence. Không nâng thành global source publication/undelivered-notification guarantee hoặc full Canvas completion. R2-01–03/R3/R4, manifest 19/25/statuses/H5S-partial và release NOT_READY giữ nguyên.
+
+## 16. Đợt 2I — Canvas notification traversal / main-queue lifecycle (2026-12-02)
+
+[Báo cáo R2I](PATCH-R2I-canvas-notification-traversal.md), baseline `eb411df`, cô lập optional staging exception theo node và discovery boundary; named finally cleanup dọn walker roots dưới cả ARC modes. Giữ normal main call inline và DFS order, main-only running/again guards chuyển synchronous reentry thành một later pass. Background bursts chia sẻ một pending job dưới scalar-only mutex; nested main run loop không requeue spin khi outer walk còn active. Job không capture UI/snapshot trước execution; snapshot lexical/inherited semantics, document-start installer, R2F–H helpers/refresh và bootstrap/package giữ nguyên.
+
+Strong pointer-identity visited table chống duplicate/cycle trong fixed graph, đổi peak retention thành O(V); không có benchmark hoặc frame budget mới. Continuous notification storms, actual scene-helper behavior/lifetime, offscreen/global/live revocation, source ordering và script history còn OPEN/design/evidence. Không coi per-walker containment là mọi UIKit/helper code đã exception-safe.
+
+Local **85/86 Python + 5/5 Node**, source/RootHide gates, 20 negative controls/CHECK/exact extraction/bốn compile-run recipe captures/preservation/diff pass; Keychain Git Bash permission failure giữ baseline. New fixture extract bốn production functions, real Foundation/identity table/mutex/GCD và controlled UI/installer/scope facades. Windows chưa native compile/run/Logos/Theos/device/performance; R3/R4 và release NOT_READY giữ nguyên. Manifest 19/25/statuses/H5S-partial không đổi.
+
+P1 tiếp theo: disposition findings của active GPS đang hỗ trợ và thu actual CI/device evidence R2E–I. Movement vẫn DEFERRED_COMPATIBILITY, Backup/Restore giữ roadmap riêng; R2-01–03 chưa complete.
