@@ -2,7 +2,7 @@
 
 Baseline đối soát: `c8d08d0` (gồm Patch 8H); working tree sạch trước Đợt 1. Tài liệu này là bảng trạng thái hiện hành của [plan audit](../IOS-tweak-audit-implementation-plan-2026-10.md). Các báo cáo patch và xác nhận build cũ là lịch sử bằng chứng, không tự động ký nghiệm thu candidate mới.
 
-**Đợt 1: CLOSED_SCOPE. Đợt 2: IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F). Toàn chương trình: PARTIAL. Release gate: NOT_READY.** Đợt 1 chỉ sửa tài liệu, không sửa executable code, hook, build flags hoặc manifest enrollment.
+**Đợt 1: CLOSED_SCOPE. Đợt 2: IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G). Toàn chương trình: PARTIAL. Release gate: NOT_READY.** Đợt 1 chỉ sửa tài liệu, không sửa executable code, hook, build flags hoặc manifest enrollment.
 
 ## 1. Quy tắc ghi nhận tiến độ
 
@@ -74,9 +74,9 @@ Phạm vi trên không phải tuyên bố “audit toàn bộ source đã hoàn 
 | R1-01 | 1 | CLOSED_SCOPE | Bảng trạng thái tách code/CI/device; sửa tóm tắt plan lỗi thời; liên kết bằng chứng và manifest counts. |
 | R1-02 | 1 | CLOSED_SCOPE | Quyết định movement 7A, activation inventory, deferred findings và reopen triggers; giữ active location behavior. |
 | R1-03 | 1 | CLOSED_SCOPE | Scope/exception và R2–R4 exit criteria rõ ràng; không hạ gate hoặc ghi pass thiếu evidence. |
-| R2-01 | 2 / P1 | IN_PROGRESS — R2A/R2B/R2C/R2D/R2E/R2F | Authority/remaining writer-reader inventory cho tám nhóm nguồn ở mục 3; disposition từng entry, sửa gap có bằng chứng; cập nhật manifest chỉ sau verification. |
+| R2-01 | 2 / P1 | IN_PROGRESS — R2A/R2B/R2C/R2D/R2E/R2F/R2G | Authority/remaining writer-reader inventory cho tám nhóm nguồn ở mục 3; disposition từng entry, sửa gap có bằng chứng; cập nhật manifest chỉ sau verification. |
 | R2-02 | 2 / P1 | IN_PROGRESS — R2A/R2B | Lifecycle/source-to-cache/publication còn mở trong flow đang hỗ trợ: create/switch/delete/Reset, failure/absence/reentry/newer-writer/partial distribution; mỗi finding có reproducer/evidence, patch khi cần và test. Không hứa whole Reset rollback hoặc recursive cleanup retry. |
-| R2-03 | 2 / P1 | IN_PROGRESS — security-reader/Web cohort R2D/R2E/R2F | Tổng hợp open correctness/compatibility findings từ các báo cáo hiện có cho active hooks, gồm active GPS; gộp duplicates/superseded cases và đóng từng finding. Không coi mọi chữ “pending” lịch sử là một bug mới cần patch. |
+| R2-03 | 2 / P1 | IN_PROGRESS — security-reader/Web cohort R2D/R2E/R2F/R2G | Tổng hợp open correctness/compatibility findings từ các báo cáo hiện có cho active hooks, gồm active GPS; gộp duplicates/superseded cases và đóng từng finding. Không coi mọi chữ “pending” lịch sử là một bug mới cần patch. |
 | R3-01 | 3 / bắt buộc | PENDING_EVIDENCE | CI compiler/native suites và extracted-package gates của đúng commit ở cả hai scheme; lưu run/lane/log/skip reasons và artifact SHA-256. Fix lỗi thật, không bỏ assertions để xanh. |
 | R3-02 | 3 / bắt buộc | PENDING_EVIDENCE | Device/package checklist, crash review, compatibility/scope parity và release-owner sign-off của đúng artifact. Mỗi failure phải có disposition; legacy bridge restart state ghi riêng. |
 | R4-01 | 4 / bắt buộc cho mục tiêu performance | PENDING_EVIDENCE | Same-device/same-workload before/after: launch, scroll/layout, request burst, profile/scope changes, idle; CPU/allocations/memory/I/O/wakeups/callback latency. Ghi noise/limits; không dùng test duration làm app benchmark. |
@@ -163,3 +163,13 @@ LTZ installer và canonical Canvas owner có main-thread/per-controller reentry 
 **Script history vẫn OPEN:** actual changes còn append config, chưa bound memory/startup cost. Public remove-all và foreign-script ordering không cho phép coi naive pruning là behavior-preserving; Node có counterexample. Không ký immediate/global/live-document scope revocation, offscreen controllers, content-world isolation hoặc toàn Canvas completion. Manifest giữ 19/25, statuses/H5S-partial; R2-01–03/R3/R4 và release vẫn mở.
 
 Local **82/83 Python + 5/5 Node**, source/RootHide static-package gates, 18 negative controls, six exact extracted bodies/CHECK/four compile-run recipe captures/preservation/diff pass. Keychain Git Bash permission failure giữ baseline. New native fixture dùng WK/scope/child facades với real Foundation/associations/GCD/JSON; Node VM không phải native WebKit. Mac compiler/Logos/Theos/device và performance sign-off vẫn pending.
+
+## 14. Đợt 2G — Canvas settings / runtime update tuple (2026-12-01)
+
+[Báo cáo R2G](PATCH-R2G-canvas-settings-runtime-packet.md), baseline `e5d374f`, sửa bool/level/master selector-crash paths và nonce unsupported selector. Caller defaults, clamp/normal NSString conversions, NSNumber uint32 conversion, primary-before-legacy priority, Full Test Mode override và FNV/PRNG giữ nguyên. Runtime builder dùng một settings map cho master/noise/nonce/stable, clear failure marker và chỉ publish output khi có đủ marker/script.
+
+Rootful reader chỉ thử legacy pathname sau ENOENT, valid empty source authoritative; decoder errors không bị nhập với absence. Existing bounded regular-file decoder được reuse, skip duplicate primary path. RootHide giữ captured-only/no-live policy, thêm valid/type checks và guard/cleanup; không chuyển ctor/prime/bootstrap sang async. R2F owner/Web flow cùng hooks/observers và source engines giữ nguyên.
+
+Cache TTL/wall-clock/reentry/invalidation/session-reset publication và notification traversal còn **OPEN P1 kế tiếp**, chưa được single-map packet hoặc typed scalar giải quyết. Rootful live authority/identity tuple/cfprefsd/cache ordering và native private data-format behavior vẫn partial; không ký full Canvas, full source enrollment hay release.
+
+Local **83/84 Python + 5/5 Node**, source/RootHide static-package gates, 18 negative controls, exact 14 bodies/CHECK/four compile-run recipe captures/preservation/diff pass. Native fixture link actual decoder/schema/FNV với snapshot/provider/formatter dependencies được kiểm soát; Windows chưa compile/run native/Logos/Theos. Keychain Git Bash permission failure giữ baseline; R3 device/CI và R4 measurements vẫn pending. Manifest counts/statuses/H5S-partial không đổi.

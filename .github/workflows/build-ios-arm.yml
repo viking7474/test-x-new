@@ -119,6 +119,9 @@ jobs:
       - name: Locale Web document-start staging and controller lifecycle
         run: python3 scripts/test_locale_web_staging.py --native
 
+      - name: Canvas typed settings and runtime update packet
+        run: python3 scripts/test_canvas_settings_boundaries.py --native
+
       - name: Test native UA hook delegation and request fast path
         run: python3 scripts/test_ua_hook_dispatch.py --native
 

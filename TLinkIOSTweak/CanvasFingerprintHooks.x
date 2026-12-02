@@ -9,6 +9,11 @@
 
 #import "PXScope.h"
 #import "PXPaths.h"
+#if !defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)
+#import "PXRuntimeSourceStore.h"
+#include <sys/stat.h>
+#include <errno.h>
+#endif
 #import "PXDeviceProfileSchema.h"
 #import "PXIdentitySnapshot.h"
 #import "PXFileDebug.h"
@@ -34,34 +39,96 @@ static void PXEnsureCanvasCache(void) {
 
 #pragma mark - Canvas Settings
 
-static NSDictionary *PXCanvasSettingsDictionary(void) {
-    PX_RUNTIME_READ_OPERATION;
-#if defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)
-    return PXCaptureRuntimeSnapshot().securitySettings ?: @{};
-#else
-    NSArray<NSString *> *possiblePaths = @[
-        PXSecuritySettingsPath(),
-        @"/var/mobile/Library/Preferences/com.weaponx.securitySettings.plist",
-        @"/private/var/mobile/Library/Preferences/com.weaponx.securitySettings.plist"
-    ];
-    for (NSString *path in possiblePaths) {
-        if (!path.length) continue;
-        NSDictionary *settings = [NSDictionary dictionaryWithContentsOfFile:path];
-        if (settings) return settings;
-    }
-    return @{};
+static __thread BOOL gCanvasReadingSettings;
+static __thread BOOL gCanvasConvertingSetting;
+
+#if !defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)
+static NSDictionary *PXCanvasReadSettingsAtPath(NSString *path, BOOL *absent) {
+    @try {
+        if (absent) *absent = NO;
+        struct stat st = {0};
+        if (lstat(path.fileSystemRepresentation, &st) != 0) {
+            if (errno != ENOENT) return nil;
+            if (absent) *absent = YES;
+            return @{};
+        }
+        return PXReadRuntimeSourceDictionary(path, NULL);
+    } @finally { path = nil; }
+}
 #endif
+
+static NSDictionary *PXCanvasSettingsDictionary(void) {
+    BOOL previous = gCanvasReadingSettings;
+    NSDictionary *settings = nil;
+#if defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)
+    PXRuntimeReadSnapshot *view = nil;
+#else
+    NSString *primary = nil, *path = nil;
+    NSArray *possiblePaths = nil;
+#endif
+    @try {
+        if (previous) return @{};
+        gCanvasReadingSettings = YES;
+        PX_RUNTIME_READ_OPERATION;
+#if defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)
+        view = PXCaptureRuntimeSnapshot();
+        settings = view.valid ? view.securitySettings : nil;
+        return [settings isKindOfClass:NSDictionary.class] ? settings : @{};
+#else
+        primary = [PXSecuritySettingsPath() copy];
+        if (!primary.length) return @{};
+        possiblePaths = @[primary, @"/var/mobile/Library/Preferences/com.weaponx.securitySettings.plist",
+                           @"/private/var/mobile/Library/Preferences/com.weaponx.securitySettings.plist"];
+        for (NSUInteger i = 0; i < possiblePaths.count; i++) {
+            path = possiblePaths[i];
+            if (i && [path isEqualToString:primary]) continue;
+            BOOL absent = NO;
+            settings = PXCanvasReadSettingsAtPath(path, &absent);
+            // A failed/present source is authoritative. Only genuine absence
+            // permits the next legacy pathname, never a corrupt/read-error nil.
+            if (!absent) return settings ?: @{};
+        }
+        return @{};
+#endif
+    } @catch (__unused NSException *exception) {
+        return @{};
+    } @finally {
+        settings = nil;
+#if defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)
+        view = nil;
+#else
+        primary = nil; path = nil; possiblePaths = nil;
+#endif
+        gCanvasReadingSettings = previous;
+    }
 }
 
 static BOOL PXCanvasSettingBool(NSDictionary *settings, NSString *key, BOOL defaultValue) {
-    id value = settings[key];
-    return value ? [value boolValue] : defaultValue;
+    BOOL previous = gCanvasConvertingSetting;
+    id value = nil;
+    @try {
+        if (previous) return defaultValue;
+        gCanvasConvertingSetting = YES;
+        value = settings[key];
+        return ([value isKindOfClass:NSNumber.class] || [value isKindOfClass:NSString.class]) ? [value boolValue] : defaultValue;
+    } @catch (__unused NSException *exception) {
+        return defaultValue;
+    } @finally { settings = nil; key = nil; value = nil; gCanvasConvertingSetting = previous; }
 }
 
 static NSInteger PXCanvasNoiseLevel(NSDictionary *settings) {
-    id raw = settings[@"canvasNoiseLevel"];
-    NSInteger level = raw ? [raw integerValue] : 1;
-    return MAX(0, MIN(3, level));
+    BOOL previous = gCanvasConvertingSetting;
+    id raw = nil;
+    @try {
+        if (previous) return 1;
+        gCanvasConvertingSetting = YES;
+        raw = settings[@"canvasNoiseLevel"];
+        if (![raw isKindOfClass:NSNumber.class] && ![raw isKindOfClass:NSString.class]) return 1;
+        NSInteger level = [raw integerValue];
+        return MAX(0, MIN(3, level));
+    } @catch (__unused NSException *exception) {
+        return 1;
+    } @finally { settings = nil; raw = nil; gCanvasConvertingSetting = previous; }
 }
 
 static CGFloat PXCanvasNoiseIntensityForLevel(NSInteger level) {
@@ -87,18 +154,43 @@ static BOOL PXCanvasStableSeedEnabled(NSDictionary *settings) {
 }
 
 static uint32_t PXCanvasSeedNonce(NSDictionary *settings) {
-    return (uint32_t)[settings[@"canvasNoiseSeedNonce"] unsignedIntValue];
+    BOOL previous = gCanvasConvertingSetting;
+    id raw = nil;
+    @try {
+        if (previous) return 0;
+        gCanvasConvertingSetting = YES;
+        raw = settings[@"canvasNoiseSeedNonce"];
+        // Persisted nonce is an NSNumber. NSString has no public unsignedIntValue;
+        // unsupported values keep the existing nil/absent nonce default, zero.
+        return [raw isKindOfClass:NSNumber.class] ? (uint32_t)[raw unsignedIntValue] : 0;
+    } @catch (__unused NSException *exception) {
+        return 0;
+    } @finally { settings = nil; raw = nil; gCanvasConvertingSetting = previous; }
 }
 
 #pragma mark - Helper Functions
 
 // Helper: Always read enablement from profile/plist, not IdentifierManager
+static BOOL PXCanvasMasterEnabled(NSDictionary *settings) {
+    BOOL previous = gCanvasConvertingSetting;
+    id enabled = nil;
+    @try {
+        if (previous) return NO;
+        gCanvasConvertingSetting = YES;
+        enabled = settings[@"canvasFingerprintingEnabled"];
+        if (!enabled) enabled = settings[@"CanvasFingerprint"];
+        // A present false or malformed primary never consults the legacy key.
+        return ([enabled isKindOfClass:NSNumber.class] || [enabled isKindOfClass:NSString.class]) && [enabled boolValue];
+    } @catch (__unused NSException *exception) {
+        return NO;
+    } @finally { settings = nil; enabled = nil; gCanvasConvertingSetting = previous; }
+}
+
 static BOOL isCanvasFingerprintProtectionEnabledForCurrentApp(void) {
     PX_RUNTIME_READ_OPERATION;
-    NSDictionary *settingsDict = PXCanvasSettingsDictionary();
-    NSNumber *enabled = settingsDict[@"canvasFingerprintingEnabled"];
-    if (!enabled) enabled = settingsDict[@"CanvasFingerprint"];
-    return enabled ? [enabled boolValue] : NO;
+    NSDictionary *settings = nil;
+    @try { settings = PXCanvasSettingsDictionary(); return PXCanvasMasterEnabled(settings); }
+    @finally { settings = nil; }
 }
 
 static NSDictionary *PXReadCurrentDeviceIdsForFingerprint(void) {
@@ -906,26 +998,33 @@ static NSString *PXBuildSeededFingerprintProtectionScript(NSString *bundleID) {
 
 static NSString *PXBuildFingerprintRuntimeUpdateScript(NSString *bundleID, NSString **markerOut) {
     PX_RUNTIME_READ_OPERATION;
-    if (!bundleID.length) return nil;
-
-    NSDictionary *settings = PXCanvasSettingsDictionary();
-    NSDictionary *deviceIds = PXReadCurrentDeviceIdsForFingerprint() ?: @{};
-    BOOL masterEnabled = isCanvasFingerprintProtectionEnabledForCurrentApp() || PXFullSpoofTestModeEnabled();
-    BOOL webKitEnabled = masterEnabled && PXCanvasWebKitScopeEnabled(settings);
-    NSInteger level = PXCanvasNoiseLevel(settings);
-    CGFloat noiseRate = PXCanvasNoiseIntensityForLevel(level);
-    uint32_t seed = PXEffectiveCanvasSeed(bundleID, deviceIds, settings);
-    uint32_t nonce = PXCanvasSeedNonce(settings);
-    BOOL stableSeed = PXCanvasStableSeedEnabled(settings);
-
-    NSString *marker = [NSString stringWithFormat:@"__weaponx_fp_runtime_update__:%d:%ld:%u:%u:%d",
-                        webKitEnabled ? 1 : 0, (long)level, nonce, seed, stableSeed ? 1 : 0];
-    if (markerOut) *markerOut = marker;
-
-    return [NSString stringWithFormat:
+    NSDictionary *settings = nil, *deviceIds = nil;
+    NSString *marker = nil, *script = nil;
+    @try {
+        if (markerOut) *markerOut = nil;
+        if (!bundleID.length) return nil;
+        settings = PXCanvasSettingsDictionary();
+        deviceIds = PXReadCurrentDeviceIdsForFingerprint() ?: @{};
+        BOOL masterEnabled = PXCanvasMasterEnabled(settings) || PXFullSpoofTestModeEnabled();
+        BOOL webKitEnabled = masterEnabled && PXCanvasWebKitScopeEnabled(settings);
+        NSInteger level = PXCanvasNoiseLevel(settings);
+        CGFloat noiseRate = PXCanvasNoiseIntensityForLevel(level);
+        uint32_t seed = PXEffectiveCanvasSeed(bundleID, deviceIds, settings);
+        uint32_t nonce = PXCanvasSeedNonce(settings);
+        BOOL stableSeed = PXCanvasStableSeedEnabled(settings);
+        marker = [NSString stringWithFormat:@"__weaponx_fp_runtime_update__:%d:%ld:%u:%u:%d",
+                  webKitEnabled ? 1 : 0, (long)level, nonce, seed, stableSeed ? 1 : 0];
+        if (!marker) return nil;
+        script = [NSString stringWithFormat:
             @"(function(){try{const g=(typeof globalThis!==\"undefined\"?globalThis:(typeof self!==\"undefined\"?self:this));"
              "if(g&&typeof g.__weaponx_fp_update__===\"function\"){g.__weaponx_fp_update__(%u,%.6f,%@);}}catch(_){}})();/*%@*/",
             seed, noiseRate, webKitEnabled ? @"true" : @"false", marker];
+        if (!script) return nil;
+        if (markerOut) *markerOut = marker;
+        return script;
+    } @catch (__unused NSException *exception) {
+        return nil;
+    } @finally { bundleID = nil; settings = nil; deviceIds = nil; marker = nil; script = nil; }
 }
 
 // Update shouldProtectBundle to use only the new function
