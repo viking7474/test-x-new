@@ -18,24 +18,93 @@
 #import "PXIdentitySnapshot.h"
 #import "PXFileDebug.h"
 #import <os/lock.h>
+#include <time.h>
+#include <math.h>
+#include <string.h>
 
 extern void PXInstallDeviceSpecUserScripts(WKUserContentController *userContentController);
 extern void PXInstallLocaleTimeZoneUserScript(WKUserContentController *userContentController);
 extern BOOL PXLocaleTimeZoneWebSpoofActive(void);
 
-// Decision and seed maps are initialized once and protected by one lock.
+// Immutable roots; nil is the empty initial/reset state. Only pointer/epoch
+// operations run under this lock. Foundation lookups/copies run outside it.
 static os_unfair_lock gCanvasCacheLock = OS_UNFAIR_LOCK_INIT;
-static NSMutableDictionary *cachedBundleDecisions = nil;
-static NSMutableDictionary *noiseSeedCache = nil;
-static NSTimeInterval kCacheValidityDuration = 300.0;
+static NSDictionary *cachedBundleDecisions = nil;
+static NSDictionary *noiseSeedCache = nil;
+static uint64_t gCanvasDecisionEpoch, gCanvasSeedEpoch;
+static __thread BOOL gCanvasDecisionReading, gCanvasSeedReading;
 
-static void PXEnsureCanvasCache(void) {
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        cachedBundleDecisions = [NSMutableDictionary dictionary];
-        noiseSeedCache = [NSMutableDictionary dictionary];
-    });
+static NSDictionary *PXCanvasCaptureCache(BOOL seeds, uint64_t *epoch) {
+    NSDictionary *captured = nil;
+    @try {
+        os_unfair_lock_lock(&gCanvasCacheLock);
+        @try {
+            captured = seeds ? noiseSeedCache : cachedBundleDecisions;
+            if (epoch) *epoch = seeds ? gCanvasSeedEpoch : gCanvasDecisionEpoch;
+        } @finally { os_unfair_lock_unlock(&gCanvasCacheLock); }
+        return captured;
+    } @finally { captured = nil; }
 }
+
+static BOOL PXCanvasCacheEpochMatches(BOOL seeds, uint64_t epoch) {
+    os_unfair_lock_lock(&gCanvasCacheLock);
+    @try { return epoch == (seeds ? gCanvasSeedEpoch : gCanvasDecisionEpoch); }
+    @finally { os_unfair_lock_unlock(&gCanvasCacheLock); }
+}
+
+// -1 means invalidated, 0 means another immutable root won, 1 means published.
+// Caller holds basis/next through the swap, so displaced graphs release outside.
+static int PXCanvasPublishCache(BOOL seeds, NSDictionary *basis, NSDictionary *next, uint64_t epoch) {
+    @try {
+        os_unfair_lock_lock(&gCanvasCacheLock);
+        @try {
+            if (epoch != (seeds ? gCanvasSeedEpoch : gCanvasDecisionEpoch)) return -1;
+            if ((seeds ? noiseSeedCache : cachedBundleDecisions) != basis) return 0;
+            if (seeds) noiseSeedCache = next; else cachedBundleDecisions = next;
+            return 1;
+        } @finally { os_unfair_lock_unlock(&gCanvasCacheLock); }
+    } @finally { basis = nil; next = nil; }
+}
+
+static void PXInvalidateCanvasCaches(BOOL rotateSessionSeed) {
+    NSDictionary *oldDecisions = nil, *oldSeeds = nil;
+    @try {
+        os_unfair_lock_lock(&gCanvasCacheLock);
+        @try {
+            oldDecisions = cachedBundleDecisions; cachedBundleDecisions = nil;
+            gCanvasDecisionEpoch++;
+            if (rotateSessionSeed) {
+                oldSeeds = noiseSeedCache; noiseSeedCache = nil; gCanvasSeedEpoch++;
+            }
+        } @finally { os_unfair_lock_unlock(&gCanvasCacheLock); }
+    } @finally { oldDecisions = nil; oldSeeds = nil; }
+}
+
+#if !defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)
+static const NSTimeInterval kCacheValidityDuration = 300.0;
+typedef struct { double loadedAt; BOOL enabled; } PXCanvasDecisionRecord;
+
+static double PXCanvasCacheNow(void) {
+    struct timespec instant = {0};
+    int savedErrno = errno;
+    int result = clock_gettime(CLOCK_MONOTONIC_RAW, &instant);
+    errno = savedErrno;
+    return result == 0 ? (double)instant.tv_sec + (double)instant.tv_nsec / 1e9 : NAN;
+}
+
+static BOOL PXCanvasDecisionFresh(double now, PXCanvasDecisionRecord record) {
+    return isfinite(now) && isfinite(record.loadedAt) && now >= record.loadedAt && now - record.loadedAt < kCacheValidityDuration;
+}
+
+static BOOL PXCanvasReadDecision(id boxed, PXCanvasDecisionRecord *record) {
+    @try {
+        if (![boxed isKindOfClass:NSValue.class]) return NO;
+        const char *type = [boxed objCType];
+        if (!type || strcmp(type, @encode(PXCanvasDecisionRecord)) != 0) return NO;
+        [boxed getValue:record size:sizeof(*record)]; return YES;
+    } @finally { boxed = nil; }
+}
+#endif
 
 #pragma mark - Canvas Settings
 
@@ -1027,51 +1096,124 @@ static NSString *PXBuildFingerprintRuntimeUpdateScript(NSString *bundleID, NSStr
     } @finally { bundleID = nil; settings = nil; deviceIds = nil; marker = nil; script = nil; }
 }
 
-// Update shouldProtectBundle to use only the new function
 static BOOL shouldProtectBundle(NSString *bundleID) {
-    PX_RUNTIME_READ_OPERATION;
-    if (!bundleID.length) return NO;
-    PXEnsureCanvasCache();
-    NSString *timestampKey = [bundleID stringByAppendingString:@"_timestamp"];
-    NSDate *now = [NSDate date];
-
-    os_unfair_lock_lock(&gCanvasCacheLock);
-    NSNumber *cachedDecision = cachedBundleDecisions[bundleID];
-    NSDate *decisionTimestamp = cachedBundleDecisions[timestampKey];
-    BOOL valid = cachedDecision && decisionTimestamp &&
-        [now timeIntervalSinceDate:decisionTimestamp] < kCacheValidityDuration;
-    BOOL cachedValue = [cachedDecision boolValue];
-    os_unfair_lock_unlock(&gCanvasCacheLock);
+    BOOL previous = gCanvasDecisionReading;
 #if !defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)
-    if (valid) return cachedValue;
+    NSString *ownedID = nil;
+    NSDictionary *basis = nil, *latest = nil, *next = nil;
+    NSMutableDictionary *mutation = nil;
+    id original = nil, winner = nil;
+    NSValue *boxed = nil;
 #endif
-
-    BOOL shouldProtect = isCanvasFingerprintProtectionEnabledForCurrentApp() || PXFullSpoofTestModeEnabled();
-    os_unfair_lock_lock(&gCanvasCacheLock);
-    cachedBundleDecisions[bundleID] = @(shouldProtect);
-    cachedBundleDecisions[timestampKey] = now;
-    os_unfair_lock_unlock(&gCanvasCacheLock);
-    return shouldProtect;
+    @try {
+        if (previous) return NO;
+        gCanvasDecisionReading = YES;
+        PX_RUNTIME_READ_OPERATION;
+        if (![bundleID isKindOfClass:NSString.class] || !bundleID.length) return NO;
+#if defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)
+        // Captured policy is already fresh per operation; never consult a TTL
+        // map, clock, random provider or global decision cache on this branch.
+        return isCanvasFingerprintProtectionEnabledForCurrentApp() || PXFullSpoofTestModeEnabled();
+#else
+        ownedID = [bundleID copy];
+        uint64_t epoch = 0;
+        basis = PXCanvasCaptureCache(NO, &epoch); original = basis[ownedID];
+        double now = PXCanvasCacheNow();
+        PXCanvasDecisionRecord record = {0};
+        if (PXCanvasReadDecision(original, &record) && PXCanvasDecisionFresh(now, record))
+            return PXCanvasCacheEpochMatches(NO, epoch) ? record.enabled : NO;
+        BOOL result = isCanvasFingerprintProtectionEnabledForCurrentApp() || PXFullSpoofTestModeEnabled();
+        if (!isfinite(now)) return PXCanvasCacheEpochMatches(NO, epoch) ? result : NO;
+        memset(&record, 0, sizeof(record)); record.loadedAt = now; record.enabled = result;
+        boxed = [NSValue valueWithBytes:&record objCType:@encode(PXCanvasDecisionRecord)];
+        if (!boxed) return NO;
+        for (;;) {
+            mutation = basis ? [basis mutableCopy] : [NSMutableDictionary dictionary];
+            if (!mutation) return NO;
+            mutation[ownedID] = boxed; next = [mutation copy];
+            if (!next) return NO;
+            int outcome = PXCanvasPublishCache(NO, basis, next, epoch);
+            if (outcome < 0) return NO;
+            if (outcome > 0) return result;
+            uint64_t latestEpoch = 0;
+            latest = PXCanvasCaptureCache(NO, &latestEpoch);
+            if (latestEpoch != epoch) return NO;
+            winner = latest[ownedID];
+            if (winner && winner != original) {
+                PXCanvasDecisionRecord winning = {0};
+                if (!PXCanvasReadDecision(winner, &winning) || !PXCanvasDecisionFresh(PXCanvasCacheNow(), winning)) return NO;
+                return PXCanvasCacheEpochMatches(NO, epoch) ? winning.enabled : NO;
+            }
+            // An unrelated key won: merge against its root, retaining the same
+            // provider result. This is a contention retry, not a provider poll.
+            basis = latest; mutation = nil; next = nil;
+        }
+#endif
+    } @catch (__unused NSException *exception) {
+        return NO;
+    } @finally {
+        bundleID = nil;
+#if !defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)
+        ownedID = nil; basis = nil; latest = nil; next = nil; mutation = nil;
+        original = nil; winner = nil; boxed = nil;
+#endif
+        gCanvasDecisionReading = previous;
+    }
 }
 
-// Get or create a noise seed for consistent variations
 static NSInteger getNoiseSeedForBundle(NSString *bundleID) {
-    if (!bundleID.length) return 1;
-    PXEnsureCanvasCache();
-    os_unfair_lock_lock(&gCanvasCacheLock);
-    NSNumber *cachedSeed = noiseSeedCache[bundleID];
-    os_unfair_lock_unlock(&gCanvasCacheLock);
-    if (cachedSeed) return [cachedSeed integerValue];
-
-    NSInteger candidate = arc4random_uniform(1000000) + 1;
-    os_unfair_lock_lock(&gCanvasCacheLock);
-    cachedSeed = noiseSeedCache[bundleID];
-    if (!cachedSeed) {
-        cachedSeed = @(candidate);
-        noiseSeedCache[bundleID] = cachedSeed;
+    BOOL previous = gCanvasSeedReading;
+    NSString *ownedID = nil;
+    NSDictionary *basis = nil, *latest = nil, *next = nil;
+    NSMutableDictionary *mutation = nil;
+    NSNumber *cached = nil, *boxed = nil, *winner = nil;
+    @try {
+        if (previous) return 1;
+        gCanvasSeedReading = YES;
+        if (![bundleID isKindOfClass:NSString.class] || !bundleID.length) return 1;
+        ownedID = [bundleID copy];
+        // Retry one observed seed reset; repeated reset storms use the existing
+        // neutral fallback 1 without publishing a pre-reset candidate.
+        for (NSUInteger resetAttempt = 0; resetAttempt < 2; resetAttempt++) {
+            uint64_t epoch = 0;
+            basis = PXCanvasCaptureCache(YES, &epoch); cached = basis[ownedID];
+            if (cached) {
+                if (![cached isKindOfClass:NSNumber.class]) return 1;
+                NSInteger value = [cached integerValue];
+                if (PXCanvasCacheEpochMatches(YES, epoch)) return value;
+                continue;
+            }
+            NSInteger candidate = arc4random_uniform(1000000) + 1;
+            boxed = @(candidate);
+            if (!boxed) return 1;
+            for (;;) {
+                mutation = basis ? [basis mutableCopy] : [NSMutableDictionary dictionary];
+                if (!mutation) return 1;
+                mutation[ownedID] = boxed; next = [mutation copy];
+                if (!next) return 1;
+                int outcome = PXCanvasPublishCache(YES, basis, next, epoch);
+                if (outcome > 0) return candidate;
+                if (outcome < 0) break;
+                uint64_t latestEpoch = 0;
+                latest = PXCanvasCaptureCache(YES, &latestEpoch);
+                if (latestEpoch != epoch) break;
+                winner = latest[ownedID];
+                if (winner) {
+                    if (![winner isKindOfClass:NSNumber.class]) return 1;
+                    NSInteger value = [winner integerValue];
+                    if (PXCanvasCacheEpochMatches(YES, epoch)) return value;
+                    break;
+                }
+                basis = latest; mutation = nil; next = nil;
+            }
+        }
+        return 1;
+    } @catch (__unused NSException *exception) {
+        return 1;
+    } @finally {
+        bundleID = nil; ownedID = nil; basis = nil; latest = nil; next = nil; mutation = nil;
+        cached = nil; boxed = nil; winner = nil; gCanvasSeedReading = previous;
     }
-    os_unfair_lock_unlock(&gCanvasCacheLock);
-    return [cachedSeed integerValue];
 }
 
 // Add subtle noise to image data based on the same persisted settings used by the JS path.
@@ -1301,19 +1443,16 @@ static void PXStageDocumentStartScriptsForExistingWebViews(void) {
 // Refresh settings when profile or settings change
 static void refreshSettings(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
     PX_RUNTIME_READ_OPERATION;
-    NSString *notificationName = (__bridge NSString *)name;
-    PXLog(@"[CanvasFingerprint] Received settings notification: %@", notificationName);
-    PXInvalidateScopeDecisionCache();
-    PXEnsureCanvasCache();
-    BOOL rotateSessionSeed = [notificationName isEqualToString:@"com.hydra.tlinkios.resetCanvasNoise"] ||
-                             [notificationName isEqualToString:@"com.hydra.tlinkios.profileChanged"];
-    os_unfair_lock_lock(&gCanvasCacheLock);
-    [cachedBundleDecisions removeAllObjects];
-    if (rotateSessionSeed) {
-        [noiseSeedCache removeAllObjects];
-    }
-    os_unfair_lock_unlock(&gCanvasCacheLock);
-    PXStageDocumentStartScriptsForExistingWebViews();
+    NSString *notificationName = nil;
+    @try {
+        notificationName = (__bridge NSString *)name;
+        PXLog(@"[CanvasFingerprint] Received settings notification: %@", notificationName);
+        PXInvalidateScopeDecisionCache();
+        BOOL rotateSessionSeed = [notificationName isEqualToString:@"com.hydra.tlinkios.resetCanvasNoise"] ||
+                                 [notificationName isEqualToString:@"com.hydra.tlinkios.profileChanged"];
+        PXInvalidateCanvasCaches(rotateSessionSeed);
+        PXStageDocumentStartScriptsForExistingWebViews();
+    } @finally { notificationName = nil; }
 }
 
 #pragma mark - Constructor
@@ -1335,7 +1474,6 @@ static void refreshSettings(CFNotificationCenterRef center, void *observer, CFSt
             PXLog(@"[CanvasFingerprint] App is not scoped, skipping hook installation");
             return;
         }
-        PXEnsureCanvasCache();
         // Register for notifications about profile or settings changes
         CFNotificationCenterAddObserver(
             CFNotificationCenterGetDarwinNotifyCenter(),

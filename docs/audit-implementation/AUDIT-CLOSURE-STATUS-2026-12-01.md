@@ -2,7 +2,7 @@
 
 Baseline đối soát: `c8d08d0` (gồm Patch 8H); working tree sạch trước Đợt 1. Tài liệu này là bảng trạng thái hiện hành của [plan audit](../IOS-tweak-audit-implementation-plan-2026-10.md). Các báo cáo patch và xác nhận build cũ là lịch sử bằng chứng, không tự động ký nghiệm thu candidate mới.
 
-**Đợt 1: CLOSED_SCOPE. Đợt 2: IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G). Toàn chương trình: PARTIAL. Release gate: NOT_READY.** Đợt 1 chỉ sửa tài liệu, không sửa executable code, hook, build flags hoặc manifest enrollment.
+**Đợt 1: CLOSED_SCOPE. Đợt 2: IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H). Toàn chương trình: PARTIAL. Release gate: NOT_READY.** Đợt 1 chỉ sửa tài liệu, không sửa executable code, hook, build flags hoặc manifest enrollment.
 
 ## 1. Quy tắc ghi nhận tiến độ
 
@@ -74,9 +74,9 @@ Phạm vi trên không phải tuyên bố “audit toàn bộ source đã hoàn 
 | R1-01 | 1 | CLOSED_SCOPE | Bảng trạng thái tách code/CI/device; sửa tóm tắt plan lỗi thời; liên kết bằng chứng và manifest counts. |
 | R1-02 | 1 | CLOSED_SCOPE | Quyết định movement 7A, activation inventory, deferred findings và reopen triggers; giữ active location behavior. |
 | R1-03 | 1 | CLOSED_SCOPE | Scope/exception và R2–R4 exit criteria rõ ràng; không hạ gate hoặc ghi pass thiếu evidence. |
-| R2-01 | 2 / P1 | IN_PROGRESS — R2A/R2B/R2C/R2D/R2E/R2F/R2G | Authority/remaining writer-reader inventory cho tám nhóm nguồn ở mục 3; disposition từng entry, sửa gap có bằng chứng; cập nhật manifest chỉ sau verification. |
-| R2-02 | 2 / P1 | IN_PROGRESS — R2A/R2B | Lifecycle/source-to-cache/publication còn mở trong flow đang hỗ trợ: create/switch/delete/Reset, failure/absence/reentry/newer-writer/partial distribution; mỗi finding có reproducer/evidence, patch khi cần và test. Không hứa whole Reset rollback hoặc recursive cleanup retry. |
-| R2-03 | 2 / P1 | IN_PROGRESS — security-reader/Web cohort R2D/R2E/R2F/R2G | Tổng hợp open correctness/compatibility findings từ các báo cáo hiện có cho active hooks, gồm active GPS; gộp duplicates/superseded cases và đóng từng finding. Không coi mọi chữ “pending” lịch sử là một bug mới cần patch. |
+| R2-01 | 2 / P1 | IN_PROGRESS — R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H | Authority/remaining writer-reader inventory cho tám nhóm nguồn ở mục 3; disposition từng entry, sửa gap có bằng chứng; cập nhật manifest chỉ sau verification. |
+| R2-02 | 2 / P1 | IN_PROGRESS — R2A/R2B/R2H | Lifecycle/source-to-cache/publication còn mở trong flow đang hỗ trợ: create/switch/delete/Reset, failure/absence/reentry/newer-writer/partial distribution; mỗi finding có reproducer/evidence, patch khi cần và test. Không hứa whole Reset rollback hoặc recursive cleanup retry. |
+| R2-03 | 2 / P1 | IN_PROGRESS — security-reader/Web/cache cohort R2D/R2E/R2F/R2G/R2H | Tổng hợp open correctness/compatibility findings từ các báo cáo hiện có cho active hooks, gồm active GPS; gộp duplicates/superseded cases và đóng từng finding. Không coi mọi chữ “pending” lịch sử là một bug mới cần patch. |
 | R3-01 | 3 / bắt buộc | PENDING_EVIDENCE | CI compiler/native suites và extracted-package gates của đúng commit ở cả hai scheme; lưu run/lane/log/skip reasons và artifact SHA-256. Fix lỗi thật, không bỏ assertions để xanh. |
 | R3-02 | 3 / bắt buộc | PENDING_EVIDENCE | Device/package checklist, crash review, compatibility/scope parity và release-owner sign-off của đúng artifact. Mỗi failure phải có disposition; legacy bridge restart state ghi riêng. |
 | R4-01 | 4 / bắt buộc cho mục tiêu performance | PENDING_EVIDENCE | Same-device/same-workload before/after: launch, scroll/layout, request burst, profile/scope changes, idle; CPU/allocations/memory/I/O/wakeups/callback latency. Ghi noise/limits; không dùng test duration làm app benchmark. |
@@ -173,3 +173,13 @@ Rootful reader chỉ thử legacy pathname sau ENOENT, valid empty source author
 Cache TTL/wall-clock/reentry/invalidation/session-reset publication và notification traversal còn **OPEN P1 kế tiếp**, chưa được single-map packet hoặc typed scalar giải quyết. Rootful live authority/identity tuple/cfprefsd/cache ordering và native private data-format behavior vẫn partial; không ký full Canvas, full source enrollment hay release.
 
 Local **83/84 Python + 5/5 Node**, source/RootHide static-package gates, 18 negative controls, exact 14 bodies/CHECK/four compile-run recipe captures/preservation/diff pass. Native fixture link actual decoder/schema/FNV với snapshot/provider/formatter dependencies được kiểm soát; Windows chưa compile/run native/Logos/Theos. Keychain Git Bash permission failure giữ baseline; R3 device/CI và R4 measurements vẫn pending. Manifest counts/statuses/H5S-partial không đổi.
+
+## 15. Đợt 2H — Canvas cache/reset epochs và lock boundary (2026-12-02)
+
+[Báo cáo R2H](PATCH-R2H-canvas-cache-reset-lifecycle.md), baseline `bd53646`, sửa old decision/session candidate publish sau notification clear/reset. Immutable map snapshots + separate decision/seed epochs đặt Foundation lookup/boxing/copy ngoài mutex, giữ displaced roots đến sau unlock. Decision warm/miss đều reject observed invalidation; same-key winner được adopt, unrelated keys merge. Seed giữ range/session policy, settings-only clear không rotate, observed reset retry một lần rồi neutral uncached fallback nếu reset storm.
+
+Rootful TTL vẫn exclusive 300s nhưng dùng continuous monotonic raw clock, không bị wall-clock negative age. RootHide decision giữ captured providers và bỏ unused cache/clock work. Nil roots thay mutable initialization nên chỉ bỏ obsolete cache-init call trong ctor; bootstrap/prime/admission/observers/%init còn lại nguyên vẹn. Refresh cache epochs clear trước existing document staging; không thay traversal/queue/exception propagation của stage.
+
+Native fixture mới extract 10 bodies, real Foundation/mutex/GCD và controlled clock/RNG/provider/factory/stage dependencies; bốn scheme × ARC compile/run pairs. Local **84/85 Python + 5/5 Node**, source/RootHide gates, 20 negative controls/CHECK/extraction/recipe/preservation/diff pass. Keychain Git Bash permission failure còn baseline. Windows chưa native compile/run; sleep/wake/actual source/Darwin/UIKit/Logos/Theos/device/performance còn pending.
+
+P1 kế tiếp là UI notification traversal/lifetime/ordering/offscreen coverage; cache contention/copy cost và R2F script-history bounds còn cần R4/design evidence. Không nâng thành global source publication/undelivered-notification guarantee hoặc full Canvas completion. R2-01–03/R3/R4, manifest 19/25/statuses/H5S-partial và release NOT_READY giữ nguyên.

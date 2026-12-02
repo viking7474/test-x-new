@@ -56,6 +56,7 @@ EXTENDED_PYTHON_TESTS = [
     "scripts/test_locale_timezone_boundaries.py",
     "scripts/test_locale_web_staging.py",
     "scripts/test_canvas_settings_boundaries.py",
+    "scripts/test_canvas_cache_lifecycle.py",
     "scripts/test_ua_hook_dispatch.py",
     "scripts/test_system_version_boundaries.py",
     "scripts/test_app_version_boundaries.py",

@@ -1,7 +1,7 @@
 # Kế hoạch triển khai sau audit iOS tweak
 
 Ngày chốt: 2026-10-24. Baseline source: `b0d35c6`.
-Cập nhật đối soát: **2026-12-01**, baseline `c8d08d0` (gồm Patch 8H). **Đợt 1 CLOSED_SCOPE; Đợt 2 IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G); toàn chương trình PARTIAL; release NOT_READY.**
+Cập nhật đối soát: **2026-12-01**, baseline `c8d08d0` (gồm Patch 8H). **Đợt 1 CLOSED_SCOPE; Đợt 2 IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H); toàn chương trình PARTIAL; release NOT_READY.**
 
 Bảng trạng thái có thẩm quyền hiện tại: [Audit closure status](audit-implementation/AUDIT-CLOSURE-STATUS-2026-12-01.md). Tách rõ implementation, bằng chứng CI/package và device acceptance; các mục “pending” trong nhật ký patch bên dưới phản ánh thời điểm viết, không tự động là trạng thái hiện tại. Không suy ra tỷ lệ hoàn thành từ số patch hoặc assertion.
 
@@ -298,7 +298,7 @@ Thứ tự thiết kế ban đầu: `Patch 1 -> 2 -> 3 -> 4A/4B/4C -> 5 -> 6 -> 
 Các đợt chốt hiện tại có ID/exit criteria tại [bảng closure](audit-implementation/AUDIT-CLOSURE-STATUS-2026-12-01.md):
 
 1. **Đợt 1 — CLOSED_SCOPE:** trạng thái/evidence, scope và movement decision. Không có thay đổi runtime.
-2. **Đợt 2 — IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G):** R2-01 authority/remaining writers-readers; R2-02 lifecycle/publication; R2-03 disposition open correctness/compatibility findings trong các flow đang hỗ trợ. Chỉ sửa gap có evidence, không mở refactor vô hạn.
+2. **Đợt 2 — IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H):** R2-01 authority/remaining writers-readers; R2-02 lifecycle/publication; R2-03 disposition open correctness/compatibility findings trong các flow đang hỗ trợ. Chỉ sửa gap có evidence, không mở refactor vô hạn.
 3. **Đợt 3 — PENDING_EVIDENCE:** R3-01 latest native/build/package logs và actual architecture; R3-02 device/package/sign-off đúng commit/artifact.
 4. **Đợt 4 — PENDING_EVIDENCE:** R4-01 profiling trước/sau, R4-02 tối ưu theo dữ liệu nếu cần, regression rồi release sign-off.
 
@@ -833,6 +833,12 @@ History bound vẫn OPEN: append changes chưa compact, Node counterexample ch�
 [Báo cáo R2G](audit-implementation/PATCH-R2G-canvas-settings-runtime-packet.md), baseline e5d374f, sửa collection scalar crashes, unsupported nonce selector và runtime master đọc khác settings map của noise/seed. Rootful reader phân biệt ENOENT với failed decode/read, giữ legacy path order và valid-empty precedence, reuse bounded decoder; RootHide captured-only và synchronous bootstrap giữ nguyên. Builder failure không expose marker; valid seed/FNV/PRNG/JS bytes/defaults/clamps, R2F owner/hooks/observers và source writer engines không đổi.
 
 New exact 14-body fixture link real decoder/schema/FNV và controlled dependencies, bốn scheme × ARC pairs. Local 83/84 Python + 5/5 Node, source/RootHide gates/18 negatives/CHECK/extraction/recipe/preservation/diff pass; Keychain Windows permission baseline còn. Native build/runtime/device/performance pending. Cache/reset/notification P1 và authority/global ordering/private native-data contracts vẫn OPEN; giữ manifest 19/25/statuses/H5S-partial, R2-01–03/R3/R4 và release NOT_READY.
+
+#### R2H — Canvas cache/reset lifecycle và lock boundaries (2026-12-02)
+
+[Báo cáo R2H](audit-implementation/PATCH-R2H-canvas-cache-reset-lifecycle.md), baseline bd53646, thêm immutable map/epoch admission để old decision/session candidates không republish sau clear/reset. Lookup/boxing/copy/release displaced graph ra ngoài mutex; producer TLS/cleanup và frozen keys chống callback reentry. Giữ rootful 300s exclusive TTL với continuous raw clock, RootHide captured decision bỏ unused cache work, seed range/session rotation policy; repeated reset bound có neutral uncached fallback được ghi rõ. Chỉ bỏ obsolete cache-init call trong ctor, giữ bootstrap/admission/observers/%init và R2C–R2G code.
+
+New 10-body native matrix × bốn scheme/ARC pairs; local 84/85 Python + 5/5 Node và source/RootHide/20 negatives/extraction/CHECK/recipe/preservation/diff pass. Keychain Git Bash permission baseline vẫn còn, native/compiler/device/performance pending. UI traversal/lifetime/order/offscreen P1 là mục kế tiếp; copy/CAS contention và script history chưa đóng. Không nâng manifest 19/25/statuses/H5S-partial hay full source/publication/release guarantee.
 
 ## 6. Tóm tắt lịch sử trước đối soát Đợt 1
 

@@ -223,7 +223,7 @@ def run_source_matrix(matrix: Matrix) -> None:
 
     matrix.check("source: DeviceModel mutable map and timestamp share synchronized block", "@synchronized(modelCache)" in SOURCES["device_model"] and "cacheTimestamp = nil" in SOURCES["device_model"])
     matrix.check("source: Canvas no longer uses global srand/rand state", "srand(" not in SOURCES["canvas"] and "rand()" not in SOURCES["canvas"])
-    matrix.check("source: Canvas maps initialize at one site", SOURCES["canvas"].count("cachedBundleDecisions = [NSMutableDictionary dictionary]") == 1 and SOURCES["canvas"].count("noiseSeedCache = [NSMutableDictionary dictionary]") == 1)
+    matrix.check("source: Canvas immutable roots start empty without mutable setup", "static NSDictionary *cachedBundleDecisions = nil;" in SOURCES["canvas"] and "static NSDictionary *noiseSeedCache = nil;" in SOURCES["canvas"] and "PXEnsureCanvasCache" not in SOURCES["canvas"] and "PXCanvasPublishCache" in SOURCES["canvas"])
     matrix.check("source: Pasteboard publishes coherent count/hash packets", "gPasteboardState == basis" in SOURCES["pasteboard"] and 'next[@"count"]=result' in SOURCES["pasteboard"] and 'next[@"hash"]=hash' in SOURCES["pasteboard"])
     matrix.check("source: AppVersion publishes immutable epoch/cache packets", "PXAppVersionCapture" in SOURCES["app_version"] and "gAppVersionState == basis" in SOURCES["app_version"] and "@\"files\":@{},@\"projections\":@{}" in SOURCES["app_version"])
 
