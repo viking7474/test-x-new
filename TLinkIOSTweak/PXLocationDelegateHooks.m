@@ -32,6 +32,7 @@ typedef struct PXLocationCallbackFrame {
     struct PXLocationCallbackFrame *previous;
 } PXLocationCallbackFrame;
 static __thread PXLocationCallbackFrame *gPXLocationCallbackFrame;
+static __thread BOOL gPXLocationProjectingCallback;
 
 static NSRecursiveLock *PXLocationDelegateInstallationLock(void) {
     static NSRecursiveLock *lock;
@@ -79,28 +80,45 @@ static BOOL PXLocationIsSuperCallback(id receiver, id manager, SEL selector, Cla
 }
 
 static void PXLocationProjectCallback(PXLocationDelegateHook *hook, id receiver, id manager, id first, id second) {
-    // Cached/queued callbacks to a previous delegate still forward, but must not
-    // advance projection after replacement or setDelegate:nil. No weak registry
-    // or extra owner of either instance is needed: use the native relationship.
-    if (!manager || ![manager respondsToSelector:@selector(delegate)] ||
-        [(id<PXLocationCallbackManager>)manager delegate] != receiver) return;
-    if (hook.kind == PXLocationCallbackBatch) {
-        NSArray *locations = first;
-        if (!locations.count) return;
-        id snapshot = hook.provider(YES);
-        if (snapshot) {
-            for (id location in locations) hook.attacher(location, snapshot);
+    if (gPXLocationProjectingCallback) return;
+    gPXLocationProjectingCallback = YES;
+    NSArray *locations = nil;
+    id snapshot = nil, location = nil;
+    @try {
+        // Cached/queued callbacks to a previous delegate still forward, but must not
+        // advance projection after replacement or setDelegate:nil. No weak registry
+        // or extra owner of either instance is needed: use the native relationship.
+        if (!manager || ![manager respondsToSelector:@selector(delegate)] ||
+            [(id<PXLocationCallbackManager>)manager delegate] != receiver) return;
+        if (hook.kind == PXLocationCallbackBatch) {
+            if (![first isKindOfClass:[NSArray class]]) return;
+            locations = first;
+            NSUInteger count = locations.count;
+            if (!count) return;
+            snapshot = hook.provider(YES);
+            if (snapshot) {
+                for (NSUInteger i = 0; i < count; i++) {
+                    @try {
+                        location = [locations objectAtIndex:i];
+                        hook.attacher(location, snapshot);
+                    } @finally { location = nil; }
+                }
+            }
+        } else if (hook.kind == PXLocationCallbackLegacy) {
+            if (!first && !second) return;
+            snapshot = hook.provider(YES);
+            if (snapshot) {
+                hook.attacher(first, snapshot);
+                hook.attacher(second, snapshot);
+            }
+        } else {
+            snapshot = hook.provider(NO);
+            if (snapshot && hook.kind == PXLocationCallbackHeading) hook.attacher(first, snapshot);
         }
-    } else if (hook.kind == PXLocationCallbackLegacy) {
-        if (!first && !second) return;
-        id snapshot = hook.provider(YES);
-        if (snapshot) {
-            hook.attacher(first, snapshot);
-            hook.attacher(second, snapshot);
-        }
-    } else {
-        id snapshot = hook.provider(NO);
-        if (snapshot && hook.kind == PXLocationCallbackHeading) hook.attacher(first, snapshot);
+    } @finally {
+        location = nil; snapshot = nil; locations = nil;
+        hook = nil; receiver = nil; manager = nil; first = nil; second = nil;
+        gPXLocationProjectingCallback = NO;
     }
 }
 
@@ -126,6 +144,7 @@ static void PXLocationForwardCallback(PXLocationDelegateHook *hook, id receiver,
     } @finally {
         // Exceptions thrown by the delegate itself propagate unchanged.
         gPXLocationCallbackFrame = frame.previous;
+        hook = nil; receiver = nil; manager = nil; first = nil; second = nil;
     }
 }
 
@@ -147,11 +166,15 @@ static BOOL PXLocationInstallSelector(Class cls, NSMutableDictionary *methods, N
     IMP replacement;
     if (kind == PXLocationCallbackLegacy) {
         replacement = imp_implementationWithBlock(^(id receiver, id manager, id first, id second) {
-            PXLocationForwardCallback(hook, receiver, selector, manager, first, second);
+            @try {
+                PXLocationForwardCallback(hook, receiver, selector, manager, first, second);
+            } @finally { receiver = nil; manager = nil; first = nil; second = nil; }
         });
     } else {
         replacement = imp_implementationWithBlock(^(id receiver, id manager, id first) {
-            PXLocationForwardCallback(hook, receiver, selector, manager, first, nil);
+            @try {
+                PXLocationForwardCallback(hook, receiver, selector, manager, first, nil);
+            } @finally { receiver = nil; manager = nil; first = nil; }
         });
     }
     if (!replacement) return NO;

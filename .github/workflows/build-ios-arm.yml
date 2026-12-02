@@ -80,6 +80,12 @@ jobs:
       - name: Test native location projection geometry and geocoder dispatch
         run: python3 scripts/test_location_projection_semantics.py --native
 
+      - name: Active GPS preparation cardinality and delegate callback lifetime
+        run: python3 scripts/test_location_callback_boundaries.py --native
+
+      - name: GPS manager typed preferences positive cache and read-state admission
+        run: python3 scripts/test_gps_manager_read_state.py --native
+
       - name: Test native captured runtime snapshot reader
         run: python3 scripts/test_runtime_snapshot_reader.py --native
 

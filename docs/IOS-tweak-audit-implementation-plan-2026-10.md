@@ -1,7 +1,7 @@
 # Kế hoạch triển khai sau audit iOS tweak
 
 Ngày chốt: 2026-10-24. Baseline source: `b0d35c6`.
-Cập nhật đối soát: **2026-12-01**, baseline `c8d08d0` (gồm Patch 8H). **Đợt 1 CLOSED_SCOPE; Đợt 2 IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H/R2I); toàn chương trình PARTIAL; release NOT_READY.**
+Cập nhật đối soát: **2026-12-01**, baseline `c8d08d0` (gồm Patch 8H). **Đợt 1 CLOSED_SCOPE; Đợt 2 IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H/R2I/R2J/R2K); toàn chương trình PARTIAL; release NOT_READY.**
 
 Bảng trạng thái có thẩm quyền hiện tại: [Audit closure status](audit-implementation/AUDIT-CLOSURE-STATUS-2026-12-01.md). Tách rõ implementation, bằng chứng CI/package và device acceptance; các mục “pending” trong nhật ký patch bên dưới phản ánh thời điểm viết, không tự động là trạng thái hiện tại. Không suy ra tỷ lệ hoàn thành từ số patch hoặc assertion.
 
@@ -298,7 +298,7 @@ Thứ tự thiết kế ban đầu: `Patch 1 -> 2 -> 3 -> 4A/4B/4C -> 5 -> 6 -> 
 Các đợt chốt hiện tại có ID/exit criteria tại [bảng closure](audit-implementation/AUDIT-CLOSURE-STATUS-2026-12-01.md):
 
 1. **Đợt 1 — CLOSED_SCOPE:** trạng thái/evidence, scope và movement decision. Không có thay đổi runtime.
-2. **Đợt 2 — IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H/R2I):** R2-01 authority/remaining writers-readers; R2-02 lifecycle/publication; R2-03 disposition open correctness/compatibility findings trong các flow đang hỗ trợ. Chỉ sửa gap có evidence, không mở refactor vô hạn.
+2. **Đợt 2 — IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H/R2I/R2J/R2K):** R2-01 authority/remaining writers-readers; R2-02 lifecycle/publication; R2-03 disposition open correctness/compatibility findings trong các flow đang hỗ trợ. Chỉ sửa gap có evidence, không mở refactor vô hạn.
 3. **Đợt 3 — PENDING_EVIDENCE:** R3-01 latest native/build/package logs và actual architecture; R3-02 device/package/sign-off đúng commit/artifact.
 4. **Đợt 4 — PENDING_EVIDENCE:** R4-01 profiling trước/sau, R4-02 tối ưu theo dữ liệu nếu cần, regression rồi release sign-off.
 
@@ -845,6 +845,18 @@ New 10-body native matrix × bốn scheme/ARC pairs; local 84/85 Python + 5/5 No
 [Báo cáo R2I](audit-implementation/PATCH-R2I-canvas-notification-traversal.md), baseline eb411df, cô lập optional node/discovery exceptions và finally cleanup walker roots; normal main admission vẫn inline, reentry deferred một follow-up sau cleanup. Background burst coalescing dùng pending-bit mutex, nested run loop không requeue spin khi outer walk active; job không capture UI/snapshot trước execution. Identity visited table/copy child arrays giữ fixed-graph traversal, với extra O(V) strong retention cần đo.
 
 R2F–H owner/settings/cache/refresh, scripts/hooks/%orig, document-start policy, source authority và synchronous RootHide bootstrap/package giữ nguyên. Actual discovery-helper/offscreen/global/live revocation/script history/continuous storm limits vẫn mở; không ký full Canvas hoặc latency guarantee. Local **85/86 Python + 5/5 Node**, source/RootHide gates/negative controls/exact extraction/recipes/preservation/diff pass; Keychain Windows baseline failure và native/Logos/Theos/device/R4 evidence pending. Manifest counts/statuses/H5S-partial, movement decision và release NOT_READY không đổi. R2-03 tiếp theo đối soát active GPS đang hỗ trợ; không mở movement simulation hoặc Backup/Restore roadmap.
+
+#### R2J — active GPS preparation / native dispatch / callback lifetime (2026-12-02)
+
+[Báo cáo R2J](audit-implementation/PATCH-R2J-active-location-callback-boundaries.md), baseline bc418ce, sửa accuracy setter native/client throw bị catch rồi gọi original lần hai. Snapshot/policy/callback optional preparation có TLS reentry admission, named finally cleanup và indexed batch traversal; cả hai IMP trampolines và delegate setter dọn input roots, giữ original identity/cardinality/thread, install order và ordinary app nested-event generations. Không đổi class/ABI/registry publication, manager snapshot/jitter/RNG/movement, geocoder/sensors/bootstrap/package.
+
+Local **86/87 Python + 5/5 Node**, source/RootHide gates/24 negatives/exact fragments/recipes/preservation/diff pass; Keychain Windows baseline và native/Logos/Theos/device/performance evidence còn pending. New two-fixture/four-lane matrix giữ existing inheritance/super/ABI/geometry/geocoder coverage. Manager GPS authority, pin/toggle invalidation/restart, missing-pin repeated I/O, zero sentinel/clock và state tuple còn OPEN, là P1 cohort tiếp theo. Manifest 19/25/statuses/H5S-partial, movement decision và release NOT_READY giữ nguyên; không ký full active GPS completion.
+
+#### R2K — GPS one-map init / positive cache / read-state admission (2026-12-02)
+
+[Báo cáo R2K](audit-implementation/PATCH-R2K-gps-manager-read-state.md), baseline HEAD bc418ce cộng pending R2J, giữ nguyên R2J code/tests. Init pin/toggle dùng một map; typed reader/guards/cleanup reuse decoder. Known zero bỏ zero-only refresh trigger; exclusive positive TTL 15s dùng continuous raw clock. Cache/root và state epochs chống stale publication/adoption; hot reads/native metadata ra ngoài own monitor, cold toggle giữ ordering cũ với reentry checkpoint. Không thêm negative TTL hoặc thay source authority/model/jitter/movement/bootstrap/package.
+
+Local **87/88 Python + 5/5 Node**, source/RootHide gates/22 negatives/25 exact bodies/recipes/preservation/diff pass; Keychain Windows baseline failure và combined R2J+K native/Logos/Theos/device/R4 evidence pending. File GPS vẫn ngoài runtime schema, manifest 19/25/statuses/H5S-partial không đổi; cold/legacy outer monitors, missing/concurrent miss I/O, writer acknowledgement/order, live-update/restart/invalidation và sensor tuple vẫn OPEN. Đó là bounded P1 tiếp theo; release NOT_READY và movement decision không đổi.
 
 ## 6. Tóm tắt lịch sử trước đối soát Đợt 1
 

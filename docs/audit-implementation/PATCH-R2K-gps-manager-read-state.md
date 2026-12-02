@@ -1,0 +1,66 @@
+# R2K — GPS preferences / positive cache / read-state admission
+
+Ngày 2026-12-02. Baseline: HEAD `bc418ce009577f9724f6e170d54d98fa68238d74` **cộng các thay đổi R2J chưa commit đang có trong workspace**. Không có xác nhận native/build mới giữa R2J và R2K; batch này bảo toàn R2J, không reset hoặc ghi đè công việc đó. [Closure status](AUDIT-CLOSURE-STATUS-2026-12-01.md) vẫn PARTIAL / release NOT_READY.
+
+## 1. Findings / implementation
+
+| ID / severity / certainty | File + function; vấn đề / reproduce / impact | Sửa cụ thể |
+|---|---|---|
+| R2K-01 / Medium / confirmed split read | `common/LocationSpoofingManager.m.init`: load toggle rồi đọc pin ở lượt khác. Thay plist sau toggle read có thể ghép toggle A với pin B. Không có source transaction cho file GPS. | Private `loadInitialGPSState` lấy cả toggle/pin từ **một immutable decoded dictionary**, validate rồi seed memory/cache cùng monitor checkpoint. Source đổi sau decoded read không làm tuple init bị ghép hai maps. Giữ init defaults, scope-loader và không autostart movement. |
+| R2K-02 / Medium / confirmed zero sentinel and repeated work | `getSpoofedLatitude/getSpoofedLongitude`: zero bị xem là chưa có coordinate dù equator/prime meridian hợp lệ, nên repeated getter đi qua pin-cache/NSDate/refresh path. | `gpsCoordinateKnown` phân biệt unknown với valid zero; dùng `resolvedSpoofCoordinate` chung, đọc/adopt một coordinate pair dưới monitor. Known finite/range-valid zero giữ cùng memory semantics với nonzero. **Zero-valued pin không còn là implicit 15s polling trigger**; live-update contract vẫn chưa được đóng. |
+| R2K-03 / Medium / potential publication/adoption race | `directReadPinnedLocationFromFile` trước đây đọc/ghi nonatomic pin/time pair không chung admission. Loader cũ có thể publish sau explicit enable/disable mới; bỏ outer monitor để giảm I/O blocking mà không có version check còn làm reader adopt lại state cũ. | Separate cache epoch/root checkpoint và state epoch. Cache miss/warm result reject observed cache replacement; getters/enablement chỉ adopt nếu state epoch còn khớp. Explicit pin/remove và toggle commands advance appropriate epochs; cached pin data có thể tồn tại khi toggle off nhưng không được old loader dùng để revive newer off state. Không rollback writer/callback đã admit sau checkpoint. |
+| R2K-04 / Medium / confirmed clock edge | Positive cache dùng wall-clock delta `<15`; clock rollback tạo negative age vẫn hit, NSDate hooks cũng có thể ảnh hưởng freshness. | Giữ exclusive 15 giây positive TTL, dùng `CLOCK_MONOTONIC_RAW`, kiểm finite/nonnegative age, valid zero time. Clock được đọc sau cache capture, warm return recheck epoch/root; helper restore errno. Clock failure không tạo fresh hit: validated source result có thể được trả nhưng timestamp NAN buộc lượt sau đọc lại. |
+| R2K-05 / Medium / confirmed I/O/native work under monitor | `isSpoofingEnabled`, coordinate getters và outer `modifySpoofedLocation` giữ manager monitor xuyên refresh; modifier còn gọi native metadata/construction trong monitor. Slow read/callback có thể block peer getters/writers hoặc reenter. | Hot admission/getters capture epoch → release monitor → read/validate → recheck/adopt. Modifier gọi enablement ngoài outer monitor, chỉ giữ snapshot + accuracy tại checkpoint; metadata getters, CLLocation construction/association ngoài monitor, với named finally cleanup. Native metadata exceptions vẫn propagate cho existing caller fallback. |
+| R2K-06 / Low / typed-data and resource defense | Pin/toggle readers gọi scalar selectors dựa trên key presence; malformed values có thể throw. Raw Foundation loading không dùng shared regular-file/size validation và error handling. | Ba reader entry points và init dùng existing `PXReadRuntimeSourceDictionary`; NSNumber/NSString scalar validation, finite/range checks, immutable pin root copy, TLS preference/conversion guards và finally cleanup. Missing/error/invalid pin trả nil hoặc empty map theo API; invalid toggle NO. Không thêm pathname alias hoặc fallback source. |
+| R2K-07 / Medium / potential same-thread cold-command reentry | `enableSpoofingToggle`: recursive monitor không ngăn provider callback chạy newer toggle/pin command. Outer command có thể overwrite newer state rồi save YES. | Cold command giữ existing lock/read/write order, nhưng chụp state epoch trước read và return nếu đã quan sát newer intent. Lượt stale đó không adopt/save tiếp. Đây là **reentry checkpoint**, không phải global file-write serialization. |
+
+Không có Critical mới. Split read/zero/clock/lock placement được xác nhận ở source; race/reentry findings có deterministic interleaving fixtures nhưng chưa có device/native pass mới ở máy Windows.
+
+## 2. Data / timing / memory contract
+
+- GPS vẫn đọc **live plist riêng dưới cả rootful và RootHide** qua configured `spoofingPlistPath`. Không đưa GPS vào runtime snapshot schema, không dùng captured security map thay file, không thêm notifications/polling/worker hoặc thay synchronous RootHide bootstrap. Shared decoder được dùng trực tiếp, không lấy source transaction/recovery gate từ hot hooks.
+- Decoder hiện có kiểm dictionary root, regular leaf và size theo implementation chung (64 MiB lstat limit). Symlink/nonregular leaf bị decline; parent-directory/alias behavior và actual RootHide filesystem cần device evidence. Không hứa descriptor-held/TOCTOU-free read hoặc atomic external-writer snapshot vì shared decoder không cung cấp guarantee đó.
+- Valid pin giữ NSNumber/NSString representation và extra metadata; copy root từ decoder's immutable graph. Không canonicalize strings thành numbers, không drop unknown keys. Legacy NSString `doubleValue` conversion, gồm nonnumeric string thành zero, còn được giữ; đây là compatibility, không phải strict numeric parsing mới. Wrong type/nonfinite/out-of-range bị reject.
+- `loadSpoofingLocation` là uncached read, empty dictionary trên absence/error. `loadSpoofingToggleState` vẫn uncached, false khi invalid/missing. `directRead...` chỉ cache positive pin; **không thêm negative TTL** làm chậm pin vừa xuất hiện. Init giảm hai GPS decodes thành một; legacy `loadScopedApps` vẫn chạy và có I/O riêng.
+- Cache epoch bảo vệ root/time tuple; root được retain tại capture, retired pin roots trong reader/explicit pin mutators được drop sau own monitor. Concurrent miss loser có thể trả nil thay vì retry/spin; caller rechecks state trước return. Cache winner không được coi là newest external source version hoặc write acknowledgement.
+- State epoch bảo vệ các mandatory pin/toggle/read-adoption paths đã sửa. Một getter adopt cả latitude/longitude; **hai public getter calls riêng vẫn có thể thấy hai updates khác nhau**. Sensor speed/course/mode tuple và public legacy mutation surfaces chưa thành atomic model.
+- Explicit pin/disable vẫn cập nhật RAM trước existing source writes; failure/notification policy không đổi thành transactional commit. Normal source-write/notification tails giữ nguyên. Toggle off giữ pin memory; getters có thể vẫn báo pinned value khi off theo legacy API, còn `isSpoofingEnabled` giữ gate off. Getter mới admit sau toggle off có thể load pin như compatibility flow cũ; epoch chỉ reject owner đã quan sát newer intent.
+- Cold `enableSpoofingToggle` còn giữ monitor qua pin discovery như cũ; legacy movement có outer monitors riêng. Caller tự giữ `@synchronized(manager)` cũng có thể giữ monitor xuyên helper. Patch chỉ bỏ những outer monitor cụ thể trên hot manager paths; không gọi toàn manager là lock/I/O-free.
+- Modifier giữ immutable snapshot và accuracy đã admit, rồi lấy native altitude/verticalAccuracy/timestamp ngoài monitor. Off/nil giữ input identity; active giữ existing jitter/snapshot model, constructor values và association policy. Concurrent/reentrant manager update sau checkpoint không thay admitted result giữa các metadata getters.
+- Explicit cleanup nhắm named source/cache/modifier roots. [Clang ARC exception rules](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#exceptions) là lý do không chỉ dựa vào implicit releases dưới plain ARC; không ký mọi hidden temporary/legacy manager helper.
+
+## 3. Clock / performance
+
+[Apple Libc](https://github.com/apple-oss-distributions/Libc/blob/main/gen/clock_gettime.c) map RAW clock vào continuous time; cùng lựa chọn đã dùng ở Canvas R2H, không dựa vào NSDate/wall-clock của app. Sleep/wake và actual iOS SDK/device behavior vẫn cần R3/R4, không suy ra từ fake clock.
+
+| Workload | Expected relative cost / tradeoff |
+|---|---|
+| Init GPS settings | Một decode thay hai separate reads; expected saving **low/moderate**. Scope-loader/path checks khác vẫn còn, chưa đo launch latency. |
+| Known valid zero getter | Bỏ repeated cache/clock/reader path; native fixture có counter oracle cho 200 getter calls, chưa được execute ở Windows. Expected saving **low per call**, có thể tích lũy trên hot path. |
+| Warm normal getters / enablement | Thêm known/finite/range/epoch bookkeeping và common struct-return helper; **low** extra work. Không có per-getter file read khi state đã known/active. |
+| Pin cache miss | Shared validation/lstat/decoding và short capture/adopt monitors; disk I/O vẫn synchronous trên calling thread. Peer state work không phải chờ hot-path caller-held monitor. Expected blocking reduction có thể **moderate/high** với slow I/O, chưa đo. |
+| Missing pin / concurrent misses | Không negative cache hay single-flight mới; repeated missing-pin calls và parallel disk reads vẫn có thể tốn **moderate/high**. Không tự đổi discovery cadence trước khi chốt invalidation/live-update contract. |
+
+Không claim overall CPU/RSS/latency improvement hoặc fixed budget. Snapshot jitter/RNG, generation reuse, path algorithms/timers, transport/geocoder và sensor transforms giữ nguyên; không giảm callback frequency để làm benchmark đẹp.
+
+## 4. Verification
+
+`scripts/test_gps_manager_read_state.py` nối workflow/release: rootful/RootHide × plain ARC/ARC-EH. Fixture `PXGPSManagerReadStateTests.m` dùng **25 exact helper/method bodies**, actual value/private declarations, real Foundation/SourceStore decoder/Publisher/CoreLocation/projection associations. Namespace substitutions chỉ cho clock, read checkpoint wrapper và deterministic RNG; wrapper vẫn gọi real decoder. Path và legacy scope-loader là facades; chưa test actual jailbreak path/injected environment. Fixture là selected manager slice, không pretend full production class/legacy scope/path engine đã chạy.
+
+Cases: typed roots/pin/toggle/ranges/nonfinite; string/extra-metadata preservation; init source replacement; exclusive TTL/zero/rollback/clock fault/errno; no negative TTL/late pin; valid zero skips redundant clock/read; snapshot reuse/advance/jitter draw counters; off/nil/disable compatibility; warm/miss cache invalidation và state-adoption interleavings; same-thread cold command reentry; source recursion; cross-thread blocked read versus newer toggle; peer-monitor probes during source/native metadata; real CLLocation metadata/association; selected weak decoded/input roots sau exception/pool drain.
+
+Local Windows:
+
+- **87/88 Python + 5/5 Node pass**; only known failure là Keychain Git Bash `/c/Users/ADMIN: Permission denied` (4 failures, 1 error, 1 skipped). Gate không bị bỏ/disable.
+- Source hardening / RootHide static/build/package gates pass, package metadata negatives 6/6.
+- New source/CHECK validation, **22 negative controls**, exact fragments, four compile + four run **recipe captures** pass. Capture không compile hoặc execute native binary. `--native` trên Windows vẫn reject rõ.
+- Raw-byte preservation ngoài 13 edited methods, hai added methods, private fields/helpers/imports/comment; snapshot value/model builder, legacy scope/movement và source-write/notification tails được đối chiếu. **475 prior code/test/workflow files khác, gồm pending R2J source/tests, unchanged**; chỉ Manager và append CI/release enrollment là ngoại lệ. Public header/API, Tweak/bootstrap, package/filter/control/postinst/ARCHS/source engines không sửa.
+- Manifest giữ 19 sources / 25 writers / statuses / `4C.2H5S-partial`; GPS reason note chỉ bổ sung evidence. `git diff --check` pass; local logs/recipes `%TEMP%/px-r2k-checks`.
+
+Chưa có native compile/run, Logos/Theos, iOS 15.8.8/AIDA64 hoặc actual rootful/RootHide device/performance pass cho **combined R2J + R2K candidate**. Không lấy Python/Node/recipe counts làm release sign-off.
+
+## 5. Remaining bounded scope / priorities
+
+R2K findings IMPLEMENTED tại described reader/adoption boundary; overall active GPS vẫn PARTIAL. P1 tiếp theo: GPS writer acknowledgement và same-process write ordering/compatibility feedback, chốt live pin/toggle update versus restart và invalidation, rồi cross-thread sensor/manager state tuple. Disk writes hiện có vẫn có thể reorder sau memory/checkpoint admission hoặc lose unrelated plist keys giữa independent writers; không thuộc cache-epoch guarantee. `applyTargetRegionResponse` GPS write vẫn downstream/non-atomic với primary security commit; không revoke acknowledged security success bằng một claim rollback mới.
+
+R2-01–03/R3/R4 và release NOT_READY vẫn mở. Movement MVT-01–06 vẫn DEFERRED_COMPATIBILITY theo 7A, không mở route simulation/autostart. Backup/Restore roadmap độc lập không thay đổi.

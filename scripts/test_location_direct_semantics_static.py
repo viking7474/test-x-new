@@ -88,7 +88,7 @@ require("@property (atomic, assign) IMP original;" in ADAPTER and
 require("gPXLocationCallbackFrame = frame.previous;" in ADAPTER and "@finally" in ADAPTER and
         "class_getSuperclass(frame->owner)" in ADAPTER,
         "super-chain guard must unwind and preserve independent nested callbacks")
-require("for (id location in locations) hook.attacher(location, snapshot);" in ADAPTER and
+require("location = [locations objectAtIndex:i];" in ADAPTER and "hook.attacher(location, snapshot);" in ADAPTER and
         "hook.attacher(first, snapshot);" in ADAPTER and "hook.attacher(second, snapshot);" in ADAPTER,
         "batch/legacy projection must attach shared snapshots to original objects")
 require("hook.provider(NO)" in ADAPTER and "hook.kind == PXLocationCallbackHeading" in ADAPTER,

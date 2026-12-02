@@ -2102,28 +2102,49 @@ static void PXInstallATTHooksIfAvailable(void) {
 %end // End ScreenshotModifier group
 
 // Define hook group for location spoofing
+// Preparation reentry falls back to native data. Guards cover optional work;
+// normal original delivery can start a fresh preparation/event.
+static __thread BOOL gPXLocationPreparingPolicy, gPXLocationPreparingSnapshot;
+
 static BOOL PXLocationManagerShouldSpoof(LocationSpoofingManager *manager, NSString *bundleID) {
-    PX_RUNTIME_READ_OPERATION;
-    if (!manager || ![manager isSpoofingEnabled] || !bundleID.length) return NO;
-    NSString *proc = [NSProcessInfo processInfo].processName;
-    return PXProcessIsAllowedForSpoofing(bundleID, proc, PXScopeOptionNone);
+    if (gPXLocationPreparingPolicy) return NO;
+    gPXLocationPreparingPolicy = YES;
+    NSString *proc = nil;
+    @try {
+        PX_RUNTIME_READ_OPERATION;
+        if (!manager || ![manager isSpoofingEnabled] || !bundleID.length) return NO;
+        proc = [NSProcessInfo processInfo].processName;
+        return PXProcessIsAllowedForSpoofing(bundleID, proc, PXScopeOptionNone);
+    } @catch (__unused NSException *exception) {
+        return NO;
+    } @finally {
+        proc = nil; bundleID = nil; manager = nil;
+        gPXLocationPreparingPolicy = NO;
+    }
 }
 
 static PXLocationSpoofSnapshot *PXActiveLocationSnapshot(BOOL advanceGeneration) {
-    PX_RUNTIME_READ_OPERATION;
+    if (gPXLocationPreparingSnapshot) return nil;
+    gPXLocationPreparingSnapshot = YES;
+    LocationSpoofingManager *manager = nil;
+    NSString *bundleID = nil;
     @try {
-        LocationSpoofingManager *manager = [LocationSpoofingManager sharedManager];
-        NSString *bundleID = [[NSBundle mainBundle] bundleIdentifier];
+        PX_RUNTIME_READ_OPERATION;
+        manager = [LocationSpoofingManager sharedManager];
+        bundleID = [[NSBundle mainBundle] bundleIdentifier];
         if (!PXLocationManagerShouldSpoof(manager, bundleID)) return nil;
         return advanceGeneration ? [manager advanceSpoofSnapshotForUpdate]
                                  : [manager currentSpoofSnapshot];
     } @catch (__unused NSException *exception) {
         return nil;
+    } @finally {
+        manager = nil; bundleID = nil;
+        gPXLocationPreparingSnapshot = NO;
     }
 }
 
 static id PXLocationDelegateSnapshot(BOOL advanceGeneration) {
-    PX_RUNTIME_READ_OPERATION;
+    // The callee owns the operation after its reentry admission check.
     return PXActiveLocationSnapshot(advanceGeneration);
 }
 
@@ -2138,36 +2159,42 @@ static void PXLocationDelegateAttachSnapshot(id object, id snapshot) {
 
 - (void)setDelegate:(id)delegate {
     PX_RUNTIME_READ_OPERATION;
+    NSString *bundleID = nil, *delegateID = nil;
+    LocationSpoofingManager *manager = nil;
     @try {
-        PXInstallLocationDelegateHooks(delegate, PXLocationDelegateSnapshot, PXLocationDelegateAttachSnapshot);
-    } @catch (__unused NSException *exception) {
-        // Keep the native assignment even if defensive interception fails.
-    }
-    %orig;
+        @try {
+            PXInstallLocationDelegateHooks(delegate, PXLocationDelegateSnapshot, PXLocationDelegateAttachSnapshot);
+        } @catch (__unused NSException *exception) {
+            // Keep the native assignment even if defensive interception fails.
+        }
+        %orig;
 
-    @try {
-        NSString *bundleID = [[NSBundle mainBundle] bundleIdentifier];
-        if (bundleID.length && ![bundleID hasPrefix:@"com.apple."]) {
-            LocationSpoofingManager *manager = [LocationSpoofingManager sharedManager];
-            NSString *delegateID = [NSString stringWithFormat:@"%p-%p", delegate, self];
-            if (PXLogOnceClaim(@"Tweak.locationDelegate", delegateID) && manager) {
-                BOOL isSpoofingEnabled = [manager isSpoofingEnabled];
-                BOOL shouldSpoofApp = PXLocationManagerShouldSpoof(manager, bundleID);
-                if (isSpoofingEnabled && shouldSpoofApp) {
-                    double lat = [manager getSpoofedLatitude];
-                    double lon = [manager getSpoofedLongitude];
-                    PXLog(@"[WeaponX] GPS spoofing is enabled for %@. Using: %.6f, %.6f",
-                          bundleID, lat, lon);
-                } else if (isSpoofingEnabled) {
-                    PXLog(@"[WeaponX] GPS spoofing is enabled globally but not for %@", bundleID);
-                }
-                if (isSpoofingEnabled && shouldSpoofApp && manager.jitterEnabled) {
-                    manager.positionVariationsEnabled = YES;
+        @try {
+            bundleID = [[NSBundle mainBundle] bundleIdentifier];
+            if (bundleID.length && ![bundleID hasPrefix:@"com.apple."]) {
+                manager = [LocationSpoofingManager sharedManager];
+                delegateID = [NSString stringWithFormat:@"%p-%p", delegate, self];
+                if (PXLogOnceClaim(@"Tweak.locationDelegate", delegateID) && manager) {
+                    BOOL isSpoofingEnabled = [manager isSpoofingEnabled];
+                    BOOL shouldSpoofApp = PXLocationManagerShouldSpoof(manager, bundleID);
+                    if (isSpoofingEnabled && shouldSpoofApp) {
+                        double lat = [manager getSpoofedLatitude];
+                        double lon = [manager getSpoofedLongitude];
+                        PXLog(@"[WeaponX] GPS spoofing is enabled for %@. Using: %.6f, %.6f",
+                              bundleID, lat, lon);
+                    } else if (isSpoofingEnabled) {
+                        PXLog(@"[WeaponX] GPS spoofing is enabled globally but not for %@", bundleID);
+                    }
+                    if (isSpoofingEnabled && shouldSpoofApp && manager.jitterEnabled) {
+                        manager.positionVariationsEnabled = YES;
+                    }
                 }
             }
+        } @catch (NSException *exception) {
+            PXLog(@"[WeaponX] Exception in CLLocationManager.setDelegate: %@", exception);
         }
-    } @catch (NSException *exception) {
-        PXLog(@"[WeaponX] Exception in CLLocationManager.setDelegate: %@", exception);
+    } @finally {
+        bundleID = nil; delegateID = nil; manager = nil; delegate = nil;
     }
 }
 
@@ -2198,27 +2225,26 @@ static void PXLocationDelegateAttachSnapshot(id object, id snapshot) {
 // Hook location accuracy settings
 - (void)setDesiredAccuracy:(CLLocationAccuracy)accuracy {
     PX_RUNTIME_READ_OPERATION;
-    // Check if we should modify accuracy
+    CLLocationAccuracy effectiveAccuracy = accuracy;
+    NSString *bundleID = nil;
+    LocationSpoofingManager *manager = nil;
     @try {
-        NSString *bundleID = [[NSBundle mainBundle] bundleIdentifier];
-        LocationSpoofingManager *manager = [LocationSpoofingManager sharedManager];
-        
-        // Only proceed if this is an app we're monitoring
-        if (PXLocationManagerShouldSpoof(manager, bundleID)) {
-            // Ensure high accuracy for our spoofed locations
-            PXLog(@"[WeaponX] App %@ requested accuracy %.1f, ensuring best accuracy for spoofing", 
-                  bundleID, accuracy);
-            
-            // Override with best accuracy
-            %orig(kCLLocationAccuracyBest);
-            return;
+        @try {
+            bundleID = [[NSBundle mainBundle] bundleIdentifier];
+            manager = [LocationSpoofingManager sharedManager];
+            if (PXLocationManagerShouldSpoof(manager, bundleID)) {
+                PXLog(@"[WeaponX] App %@ requested accuracy %.1f, ensuring best accuracy for spoofing",
+                      bundleID, accuracy);
+                effectiveAccuracy = kCLLocationAccuracyBest;
+            }
+        } @catch (__unused NSException *exception) {
+            effectiveAccuracy = accuracy;
         }
-    } @catch (NSException *exception) {
-        PXLog(@"[WeaponX] Exception in setDesiredAccuracy: %@", exception);
+        // Native/synchronous client exceptions propagate without a second setter.
+        %orig(effectiveAccuracy);
+    } @finally {
+        bundleID = nil; manager = nil;
     }
-    
-    // Default behavior
-    %orig;
 }
 
 // Monitor when location updates are started
