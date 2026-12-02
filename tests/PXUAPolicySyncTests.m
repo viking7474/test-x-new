@@ -3,6 +3,10 @@
 #import <objc/runtime.h>
 #import <dispatch/dispatch.h>
 #import <os/lock.h>
+#import "PXRuntimeSourceStore.h"
+#include <sys/stat.h>
+#include <errno.h>
+#include <unistd.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdatomic.h>
@@ -15,6 +19,9 @@ static NSDictionary *gFirst, *gSecond, *gDefaults;
 static void (*gReadAction)(void);
 static os_unfair_lock gFixtureReadLock = OS_UNFAIR_LOCK_INIT;
 static BOOL gReadThrows, gViewThrows, gDefaultsThrow;
+static BOOL gDecodeFails, gDiskMode;
+static int gPrimaryPresenceError, gAliasPresenceError;
+static NSString *gPrimaryPath, *gAliasPath;
 #define CHECK(value, label) do { gChecks++; if (!(value)) { gFailures++; fprintf(stderr, "FAIL: %s\n", label); } } while (0)
 #define PX_RUNTIME_READ_OPERATION ((void)0)
 
@@ -47,18 +54,40 @@ static BOOL gReadThrows, gViewThrows, gDefaultsThrow;
 static PXRuntimeReadSnapshot *gView;
 static PXRuntimeReadSnapshot *PXCaptureRuntimeSnapshot(void) { return gView; }
 static double PXIOSVersionCacheTime(void) { atomic_fetch_add(&gClockReads, 1); return gTime; }
-static NSDictionary *PXFixtureRead(NSString *path) {
-    NSDictionary *result = nil;
+// Only dependency calls are substituted in the extracted policy. These paths
+// never address user preferences; disk mode exercises the real source decoder.
+static int PXFixtureLstat(const char *rawPath, struct stat *st) {
+    NSString *path = nil, *mapped = nil;
     @try {
+        path = [NSString stringWithUTF8String:rawPath];
         atomic_fetch_add(&gFileReads, 1);
-        result = [path hasPrefix:@"/private/"] ? gSecond : gFirst;
+        BOOL alias = [path hasPrefix:@"/private/"];
         os_unfair_lock_lock(&gFixtureReadLock);
         void (*action)(void) = gReadAction; gReadAction = NULL;
         os_unfair_lock_unlock(&gFixtureReadLock);
         if (action) action();
         if (gReadThrows) [NSException raise:@"fixture" format:@"file read"];
-        return result;
-    } @finally { path = nil; result = nil; }
+        int fault = alias ? gAliasPresenceError : gPrimaryPresenceError;
+        if (fault) { errno = fault; return -1; }
+        if (gDiskMode) {
+            mapped = alias ? gAliasPath : gPrimaryPath;
+            return lstat(mapped.fileSystemRepresentation, st);
+        }
+        if (!(alias ? gSecond : gFirst)) { errno = ENOENT; return -1; }
+        st->st_mode = S_IFREG | 0600;
+        return 0;
+    } @finally { path = nil; mapped = nil; }
+}
+static NSDictionary *PXFixtureDictionary(NSString *path, NSError **error) {
+    NSString *mapped = nil;
+    @try {
+        if (error) *error = nil;
+        if (gDecodeFails) return nil;
+        BOOL alias = [path hasPrefix:@"/private/"];
+        if (!gDiskMode) return alias ? gSecond : gFirst;
+        mapped = alias ? gAliasPath : gPrimaryPath;
+        return PXReadRuntimeSourceDictionary(mapped, error);
+    } @finally { path = nil; mapped = nil; }
 }
 #include "PXUAPolicy.inc"
 
@@ -181,6 +210,30 @@ static void PolicyTests(void) {
     SetSettings(nil); gSecond = @{@"uaSyncHeaderAndJS": @YES};
     files = atomic_load(&gFileReads); CHECK(PXUACurrentPolicy().syncEnabled, "second file used only when first absent");
     CHECK(files + 2 == atomic_load(&gFileReads), "cold miss probes at most two paths");
+    SetSettings(nil); gDefaults = @{@"uaSyncHeaderAndJS": @YES};
+    CHECK(PXUACurrentPolicy().syncEnabled, "both absent paths preserve defaults compatibility");
+    for (int fault = 0; fault < 3; fault++) {
+        SetSettings(@{}); gSecond = @{@"uaSyncHeaderAndJS": @YES};
+        gDefaults = @{@"uaSyncHeaderAndJS": @YES, @"uaSyncInjectJS": @NO};
+        gDecodeFails = fault == 0;
+        gPrimaryPresenceError = fault == 1 ? EACCES : fault == 2 ? ENOTDIR : 0;
+        files = atomic_load(&gFileReads); suites = atomic_load(&gSuites);
+        unsigned reads = atomic_load(&gDefaultReads);
+        p = PXUACurrentPolicy();
+        CHECK(!p.syncEnabled && p.injectJS && !p.debug.masterEnabled, "failed canonical source uses existing policy defaults");
+        CHECK(atomic_load(&gFileReads) == files + 1 && atomic_load(&gSuites) == suites && atomic_load(&gDefaultReads) == reads,
+              "failed canonical source skips pathname alias and defaults backend");
+        gDecodeFails = NO; gPrimaryPresenceError = 0;
+        files = atomic_load(&gFileReads);
+        CHECK(!PXUACurrentPolicy().syncEnabled, "failed source policy retains ordinary packet TTL");
+        CHECK(atomic_load(&gFileReads) == files && atomic_load(&gSuites) == suites,
+              "warm failed-source packet does not poll disk or defaults repeatedly");
+        PXUAPolicyInvalidate();
+        CHECK(PXUACurrentPolicy().syncEnabled, "invalidation allows valid source missing-key compatibility recovery");
+    }
+    SetSettings(nil); gDefaults = @{@"uaSyncHeaderAndJS": @YES}; gAliasPresenceError = EACCES;
+    CHECK(!PXUACurrentPolicy().syncEnabled, "unreadable alias after canonical absence skips defaults");
+    gAliasPresenceError = 0;
     SetSettings(@{@"uaSyncHeaderAndJS": @YES}); gReadAction = InvalidateInRead;
     CHECK(!PXUACurrentPolicy().syncEnabled && !gUAPolicyValid, "invalidated loader cannot publish or return stale policy");
     CHECK(PXUACurrentPolicy().syncEnabled, "next load recovers after canceled publication");
@@ -227,6 +280,89 @@ static void PolicyLifetimeTests(void) {
     }
     CHECK(caught && !weakSettings && !weakDefaults && !weakToken, "policy builder and typed helper release provider inputs after exception and pool drain");
 }
+
+#if !defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)
+static void WriteSource(id value, NSString *path) {
+    NSData *data = nil;
+    @try {
+        data = [NSPropertyListSerialization dataWithPropertyList:value format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+        CHECK(data && [data writeToFile:path atomically:YES], "disk fixture writes property list");
+    } @finally { value = nil; path = nil; data = nil; }
+}
+
+static void PolicyDiskTests(void) {
+    NSString *root = nil;
+    NSFileManager *files = nil;
+    @try {
+        files = NSFileManager.defaultManager;
+        root = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        CHECK([files createDirectoryAtPath:root withIntermediateDirectories:NO attributes:nil error:NULL], "UA disk fixture creates private root");
+        gPrimaryPath = [root stringByAppendingPathComponent:@"primary.plist"];
+        gAliasPath = [root stringByAppendingPathComponent:@"alias.plist"];
+        gDiskMode = YES;
+        SetSettings(nil); gDefaults = @{@"uaSyncHeaderAndJS": @YES, @"uaSyncInjectJS": @NO};
+        PXUAPolicyValues p = PXUACurrentPolicy();
+        CHECK(p.syncEnabled && !p.injectJS, "real absent sources retain per-key defaults");
+        WriteSource(@{@"uaSyncHeaderAndJS": @YES}, gAliasPath);
+        PXUAPolicyInvalidate();
+        CHECK(PXUACurrentPolicy().syncEnabled, "real alias is accepted after canonical ENOENT");
+        WriteSource(@{@"uaSyncHeaderAndJS": @NO, @"uaSyncInjectJS": @YES}, gPrimaryPath);
+        PXUAPolicyInvalidate(); p = PXUACurrentPolicy();
+        CHECK(!p.syncEnabled && p.injectJS, "real canonical false wins over legacy true");
+        WriteSource(@{}, gPrimaryPath); PXUAPolicyInvalidate();
+        CHECK(PXUACurrentPolicy().syncEnabled, "real empty canonical dictionary permits missing-key defaults");
+        WriteSource(@{@"uaSyncHeaderAndJS": @[], @"uaSyncInjectJS": @{}}, gPrimaryPath);
+        PXUAPolicyInvalidate(); p = PXUACurrentPolicy();
+        CHECK(!p.syncEnabled && p.injectJS, "real malformed present fields keep typed policy defaults");
+        for (int fault = 0; fault < 7; fault++) {
+            CHECK([files removeItemAtPath:gPrimaryPath error:NULL], "disk case removes previous source");
+            switch (fault) {
+                case 0:
+                    CHECK([[@"broken" dataUsingEncoding:NSUTF8StringEncoding] writeToFile:gPrimaryPath atomically:YES], "disk case writes corrupt bytes");
+                    break;
+                case 1:
+                    CHECK([[NSData data] writeToFile:gPrimaryPath atomically:YES], "disk case writes empty file");
+                    break;
+                case 2:
+                    WriteSource(@[@"wrong root"], gPrimaryPath);
+                    break;
+                case 3:
+                    CHECK([files createDirectoryAtPath:gPrimaryPath withIntermediateDirectories:NO attributes:nil error:NULL], "disk case creates nonregular source");
+                    break;
+                case 4:
+                    CHECK(symlink(gAliasPath.fileSystemRepresentation, gPrimaryPath.fileSystemRepresentation) == 0, "disk case creates source symlink");
+                    break;
+                case 5:
+                    CHECK([[NSData data] writeToFile:gPrimaryPath atomically:YES] && truncate(gPrimaryPath.fileSystemRepresentation, 64 * 1024 * 1024 + 1) == 0,
+                          "disk case creates oversized sparse source");
+                    break;
+                case 6:
+                    WriteSource(@{}, gPrimaryPath); gPrimaryPresenceError = EACCES;
+                    break;
+            }
+            unsigned probes = atomic_load(&gFileReads), suites = atomic_load(&gSuites), reads = atomic_load(&gDefaultReads);
+            PXUAPolicyInvalidate(); p = PXUACurrentPolicy();
+            CHECK(!p.syncEnabled && p.injectJS && !p.debug.masterEnabled, "real failed canonical source cannot restore stale enablement");
+            CHECK(atomic_load(&gFileReads) == probes + 1 && atomic_load(&gSuites) == suites && atomic_load(&gDefaultReads) == reads,
+                  "real failed canonical source performs no alias or legacy defaults lookup");
+            gPrimaryPresenceError = 0;
+        }
+        CHECK([files removeItemAtPath:gPrimaryPath error:NULL], "disk case removes canonical for bad alias");
+        CHECK([[NSData data] writeToFile:gAliasPath atomically:YES], "disk case corrupts alias after canonical absence");
+        unsigned suites = atomic_load(&gSuites);
+        PXUAPolicyInvalidate();
+        CHECK(!PXUACurrentPolicy().syncEnabled && atomic_load(&gSuites) == suites, "real malformed alias also suppresses defaults");
+        WriteSource(@{@"uaSyncHeaderAndJS": @YES}, gPrimaryPath);
+        PXUAPolicyInvalidate();
+        CHECK(PXUACurrentPolicy().syncEnabled, "real repaired canonical source recovers after invalidation");
+    } @finally {
+        gDiskMode = NO; gPrimaryPresenceError = gAliasPresenceError = 0;
+        if (root) [files removeItemAtPath:root error:NULL];
+        gPrimaryPath = nil; gAliasPath = nil; files = nil; root = nil;
+        SetSettings(@{});
+    }
+}
+#endif
 
 static void SyncTests(void) {
     gWKWebViews = nil; SetSettings(@{});
@@ -338,6 +474,9 @@ static void SyncTests(void) {
 int main(void) {
     @autoreleasepool { PolicyTests(); }
     @autoreleasepool { PolicyLifetimeTests(); }
+#if !defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)
+    @autoreleasepool { PolicyDiskTests(); }
+#endif
     @autoreleasepool { SyncTests(); }
     CHECK(gWKWebViews.count == 0, "registry owns no views after caller and pool release");
     gWKWebViews = nil; gView = nil; gFirst = nil; gSecond = nil; gDefaults = nil;

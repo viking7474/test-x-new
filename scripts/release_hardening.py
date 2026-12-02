@@ -43,6 +43,7 @@ EXTENDED_PYTHON_TESTS = [
     "scripts/test_runtime_telephony_writers.py",
     "scripts/test_runtime_dashboard_preview.py",
     "scripts/test_runtime_security_writers.py",
+    "scripts/test_security_reader_boundaries.py",
     "scripts/test_ip_monitor_lifecycle.py",
     "scripts/test_pinned_timezone_lifecycle.py",
     "scripts/test_pinned_country_lifecycle.py",
@@ -52,6 +53,8 @@ EXTENDED_PYTHON_TESTS = [
     "scripts/test_network_hook_state.py",
     "scripts/test_ios_reporting_cache.py",
     "scripts/test_ua_policy_and_sync.py",
+    "scripts/test_locale_timezone_boundaries.py",
+    "scripts/test_locale_web_staging.py",
     "scripts/test_ua_hook_dispatch.py",
     "scripts/test_system_version_boundaries.py",
     "scripts/test_app_version_boundaries.py",
@@ -103,6 +106,7 @@ EXTENDED_PYTHON_TESTS = [
 NODE_TESTS = [
     "scripts/test_canvas_fingerprint_protection.js",
     "scripts/test_web_spoof_p1.js",
+    "scripts/test_locale_web_scripts.js",
     "scripts/test_webgl_profile_p2.js",
     "scripts/test_c03_native_webgl_evidence.js",
 ]

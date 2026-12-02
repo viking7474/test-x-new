@@ -1009,65 +1009,88 @@ static void addNoiseToImageData(NSMutableData *imageData, NSString *bundleID) {
 #pragma mark - Shared Document-Start WKUserScript Installation
 
 static BOOL PXUserContentControllerContainsMarker(WKUserContentController *controller, NSString *marker) {
-    if (!controller || !marker.length) return NO;
-    for (WKUserScript *script in controller.userScripts) {
-        if ([script.source containsString:marker]) return YES;
-    }
-    return NO;
+    NSArray *scripts = nil;
+    WKUserScript *script = nil;
+    NSString *source = nil;
+    @try {
+        if (!controller || !marker.length) return NO;
+        scripts = controller.userScripts;
+        for (NSUInteger i = 0; i < scripts.count; i++) {
+            script = scripts[i]; source = script.source;
+            if ([source containsString:marker]) return YES;
+        }
+        return NO;
+    } @finally { controller = nil; marker = nil; scripts = nil; script = nil; source = nil; }
 }
 
 static void PXAddDocumentStartUserScriptIfNeeded(WKUserContentController *controller,
                                                   NSString *source,
                                                   NSString *marker) {
-    if (!controller || !source.length || !marker.length) return;
-    if (PXUserContentControllerContainsMarker(controller, marker)) return;
-
-    WKUserScript *script = [[WKUserScript alloc] initWithSource:source
-                                                  injectionTime:WKUserScriptInjectionTimeAtDocumentStart
-                                               forMainFrameOnly:NO];
-    [controller addUserScript:script];
+    WKUserScript *script = nil;
+    @try {
+        if (!controller || !source.length || !marker.length) return;
+        if (PXUserContentControllerContainsMarker(controller, marker)) return;
+        script = [[WKUserScript alloc] initWithSource:source
+                                      injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO];
+        [controller addUserScript:script];
+    } @finally { controller = nil; source = nil; marker = nil; script = nil; }
 }
 
+static char kPXDocumentStartInstallingKey;
+
 static void PXInstallDocumentStartSpoofScripts(WKUserContentController *controller) {
-    PX_RUNTIME_READ_OPERATION;
-    if (!controller) return;
+    // The next main-thread getter/construction pass stages synchronously. Never
+    // block or enqueue from a background configuration callback.
+    if (!controller || ![NSThread isMainThread]) return;
+    if (objc_getAssociatedObject(controller, &kPXDocumentStartInstallingKey)) return;
+    BOOL entered = NO;
+    NSString *bundleID = nil, *screenScript = nil, *fingerprintScript = nil, *runtimeMarker = nil, *runtimeScript = nil;
+    NSDictionary *deviceIds = nil;
+    @try {
+        objc_setAssociatedObject(controller, &kPXDocumentStartInstallingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        entered = YES;
+        PX_RUNTIME_READ_OPERATION;
+        BOOL hasScreen = PXUserContentControllerContainsMarker(controller,
+                                                                @"__weaponx_screen_spoof__");
+        BOOL hasFingerprint = PXUserContentControllerContainsMarker(controller,
+                                                                     @"__weaponx_fp_spoof__");
 
-    BOOL hasScreen = PXUserContentControllerContainsMarker(controller,
-                                                            @"__weaponx_screen_spoof__");
-    BOOL hasFingerprint = PXUserContentControllerContainsMarker(controller,
-                                                                 @"__weaponx_fp_spoof__");
+        // DeviceSpec owns generation-aware capability deduplication. Always delegate:
+        // the legacy marker is compatibility evidence, not an outer installation gate.
+        PXInstallDeviceSpecUserScripts(controller);
+        PXInstallLocaleTimeZoneUserScript(controller);
 
-    // DeviceSpec owns generation-aware capability deduplication. Always delegate:
-    // the legacy marker is compatibility evidence, not an outer installation gate.
-    PXInstallDeviceSpecUserScripts(controller);
-    PXInstallLocaleTimeZoneUserScript(controller);
+        bundleID = [[NSBundle mainBundle] bundleIdentifier];
+        if (!bundleID.length) return;
 
-    NSString *bundleID = [[NSBundle mainBundle] bundleIdentifier];
-    if (!bundleID.length) return;
+        if (!hasScreen && PXDisplayWebScreenSpoofEnabled()) {
+            deviceIds = PXReadCurrentDeviceIdsForFingerprint();
+            screenScript = deviceIds ? PXBuildWebScreenSpoofScript(deviceIds) : nil;
+            PXAddDocumentStartUserScriptIfNeeded(controller,
+                                                 screenScript,
+                                                 @"__weaponx_screen_spoof__");
+        }
 
-    if (!hasScreen && PXDisplayWebScreenSpoofEnabled()) {
-        NSDictionary *deviceIds = PXReadCurrentDeviceIdsForFingerprint();
-        NSString *screenScript = deviceIds ? PXBuildWebScreenSpoofScript(deviceIds) : nil;
-        PXAddDocumentStartUserScriptIfNeeded(controller,
-                                             screenScript,
-                                             @"__weaponx_screen_spoof__");
-    }
+        if (!hasFingerprint && shouldProtectBundle(bundleID)) {
+            fingerprintScript = PXBuildSeededFingerprintProtectionScript(bundleID);
+            PXAddDocumentStartUserScriptIfNeeded(controller,
+                                                 fingerprintScript,
+                                                 @"__weaponx_fp_spoof__");
+            hasFingerprint = PXUserContentControllerContainsMarker(controller, @"__weaponx_fp_spoof__");
+        }
 
-    if (!hasFingerprint && shouldProtectBundle(bundleID)) {
-        NSString *fingerprintScript = PXBuildSeededFingerprintProtectionScript(bundleID);
-        PXAddDocumentStartUserScriptIfNeeded(controller,
-                                             fingerprintScript,
-                                             @"__weaponx_fp_spoof__");
-        hasFingerprint = PXUserContentControllerContainsMarker(controller, @"__weaponx_fp_spoof__");
-    }
-
-    // Once the wrapper has been installed, keep a generation-tagged runtime update
-    // script so future navigations receive the latest seed/noise/scope state even
-    // though WKUserContentController does not support removing one individual script.
-    if (hasFingerprint) {
-        NSString *runtimeMarker = nil;
-        NSString *runtimeScript = PXBuildFingerprintRuntimeUpdateScript(bundleID, &runtimeMarker);
-        PXAddDocumentStartUserScriptIfNeeded(controller, runtimeScript, runtimeMarker);
+        // Once the wrapper has been installed, keep a generation-tagged runtime update
+        // script so future navigations receive the latest seed/noise/scope state even
+        // though WKUserContentController does not support removing one individual script.
+        if (hasFingerprint) {
+            runtimeMarker = nil;
+            runtimeScript = PXBuildFingerprintRuntimeUpdateScript(bundleID, &runtimeMarker);
+            PXAddDocumentStartUserScriptIfNeeded(controller, runtimeScript, runtimeMarker);
+        }
+    } @finally {
+        if (entered) objc_setAssociatedObject(controller, &kPXDocumentStartInstallingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        bundleID = nil; screenScript = nil; fingerprintScript = nil; runtimeMarker = nil; runtimeScript = nil;
+        deviceIds = nil; controller = nil;
     }
 }
 

@@ -22,29 +22,74 @@ static NSArray<NSString *> *PXSecuritySuiteNames(void) {
     return names;
 }
 
-id PXReadSecuritySetting(NSString *key) {
-    if (key.length == 0) return nil;
-#if defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)
-    if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.hydra.tlinkios"]) {
-        return PXCaptureRuntimeSnapshot().securitySettings[key];
-    }
-#endif
-    NSDictionary *disk = [NSDictionary dictionaryWithContentsOfFile:PXSecuritySettingsPath()];
-    id value = disk[key];
-    if (value != nil) return value;
+// Guards cover optional backend/key preparation and scalar conversion separately;
+// a scalar wrapper must still be able to perform its one raw setting read.
+static __thread BOOL gPXReadingSecuritySetting;
+static __thread BOOL gPXConvertingSecurityScalar;
 
-    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:@"com.weaponx.securitySettings"];
-    return [defaults objectForKey:key];
+id PXReadSecuritySetting(NSString *key) {
+    NSString *ownedKey = nil, *path = nil;
+    NSDictionary *disk = nil;
+    NSUserDefaults *defaults = nil;
+    __unused PXRuntimeReadSnapshot *runtime = nil;
+    id value = nil;
+    BOOL previous = gPXReadingSecuritySetting;
+    int savedErrno = errno;
+    @try {
+        if (previous || ![key isKindOfClass:NSString.class] || !key.length) return nil;
+        gPXReadingSecuritySetting = YES;
+        ownedKey = [key copy];
+#if defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)
+        if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.hydra.tlinkios"]) {
+            runtime = PXCaptureRuntimeSnapshot();
+            value = runtime.securitySettings[ownedKey];
+            return value; // Captured absence never falls through to live sources.
+        }
+#endif
+        path = PXSecuritySettingsPath();
+        disk = PXReadRuntimeSourceDictionary(path, NULL);
+        if (!disk) return nil; // Error/corruption is not a missing legacy preference.
+        value = disk[ownedKey];
+        if (value != nil) return value;
+        // Valid dictionary with a missing key (including a genuinely absent
+        // file) retains the historical canonical-suite compatibility fallback.
+        defaults = [[NSUserDefaults alloc] initWithSuiteName:@"com.weaponx.securitySettings"];
+        value = [defaults objectForKey:ownedKey];
+        return value;
+    } @catch (__unused NSException *exception) {
+        return nil;
+    } @finally {
+        key=nil;ownedKey=nil;path=nil;disk=nil;defaults=nil;runtime=nil;value=nil;
+        gPXReadingSecuritySetting = previous;errno = savedErrno;
+    }
 }
 
 BOOL PXReadSecurityBool(NSString *key, BOOL defaultValue) {
-    id value = PXReadSecuritySetting(key);
-    return ([value isKindOfClass:NSNumber.class] || [value isKindOfClass:NSString.class]) ? [value boolValue] : defaultValue;
+    id value = nil;
+    BOOL previous = gPXConvertingSecurityScalar;
+    int savedErrno = errno;
+    @try {
+        if (previous) return defaultValue;
+        gPXConvertingSecurityScalar = YES;
+        value = PXReadSecuritySetting(key);
+        return ([value isKindOfClass:NSNumber.class] || [value isKindOfClass:NSString.class]) ? [value boolValue] : defaultValue;
+    } @catch (__unused NSException *exception) {
+        return defaultValue;
+    } @finally { key=nil;value=nil;gPXConvertingSecurityScalar = previous;errno = savedErrno; }
 }
 
 NSInteger PXReadSecurityInteger(NSString *key, NSInteger defaultValue) {
-    id value = PXReadSecuritySetting(key);
-    return ([value isKindOfClass:NSNumber.class] || [value isKindOfClass:NSString.class]) ? [value integerValue] : defaultValue;
+    id value = nil;
+    BOOL previous = gPXConvertingSecurityScalar;
+    int savedErrno = errno;
+    @try {
+        if (previous) return defaultValue;
+        gPXConvertingSecurityScalar = YES;
+        value = PXReadSecuritySetting(key);
+        return ([value isKindOfClass:NSNumber.class] || [value isKindOfClass:NSString.class]) ? [value integerValue] : defaultValue;
+    } @catch (__unused NSException *exception) {
+        return defaultValue;
+    } @finally { key=nil;value=nil;gPXConvertingSecurityScalar = previous;errno = savedErrno; }
 }
 
 static BOOL PXSecurityWriteError(NSError **error, NSString *message) {

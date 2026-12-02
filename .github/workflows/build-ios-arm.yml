@@ -44,6 +44,9 @@ jobs:
       - name: Test native profile selection admission and frozen pair boundaries
         run: python3 scripts/test_profile_selection_boundaries.py --native
 
+      - name: Test native security reader authority and conversion boundaries
+        run: python3 scripts/test_security_reader_boundaries.py --native
+
       - name: Test native diagnostic registry and sink boundaries
         run: python3 scripts/test_logging_boundaries.py --native
 
@@ -110,6 +113,12 @@ jobs:
       - name: UA policy and main-thread WebView sync
         run: python3 scripts/test_ua_policy_and_sync.py --native
 
+      - name: Locale timezone typed projection and native fallback boundaries
+        run: python3 scripts/test_locale_timezone_boundaries.py --native
+
+      - name: Locale Web document-start staging and controller lifecycle
+        run: python3 scripts/test_locale_web_staging.py --native
+
       - name: Test native UA hook delegation and request fast path
         run: python3 scripts/test_ua_hook_dispatch.py --native
 
@@ -149,6 +158,9 @@ jobs:
 
       - name: Test WebKit spoof P1 invariants
         run: node scripts/test_web_spoof_p1.js
+
+      - name: Test locale timezone Web scripts and append order
+        run: node scripts/test_locale_web_scripts.js
 
       - name: Test device profile matrices
         run: |

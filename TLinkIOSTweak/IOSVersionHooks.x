@@ -15,6 +15,11 @@
 
 #import "PXScope.h"
 #import "PXPaths.h"
+#if !defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)
+#import "PXRuntimeSourceStore.h"
+#include <sys/stat.h>
+#include <errno.h>
+#endif
 #import "PXIdentitySnapshot.h"
 #import "PXSystemVersionTransformer.h"
 #import "PXRuntimeOSCompatibility.h"
@@ -536,13 +541,29 @@ static PXUAPolicyValues PXUABuildPolicy(NSDictionary *settings, NSUserDefaults *
 }
 
 #if !defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)
+// ENOENT alone permits the legacy pathname alias. A present source that cannot
+// be decoded must not recover old enablement from another path/defaults cache.
+static NSDictionary *PXUAReadSecurityDictionaryAtPath(NSString *path, BOOL *absent) {
+    @try {
+        if (absent) *absent = NO;
+        struct stat st = {0};
+        if (lstat(path.fileSystemRepresentation, &st) != 0) {
+            if (errno != ENOENT) return nil;
+            if (absent) *absent = YES;
+            return @{};
+        }
+        return PXReadRuntimeSourceDictionary(path, NULL);
+    } @finally { path = nil; }
+}
+
 static NSDictionary *PXReadSecuritySettingsDict(void) {
     NSDictionary *settings = nil;
     @try {
-        settings = [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/Preferences/com.weaponx.securitySettings.plist"];
-        if ([settings isKindOfClass:NSDictionary.class]) return settings;
-        settings = [NSDictionary dictionaryWithContentsOfFile:@"/private/var/mobile/Library/Preferences/com.weaponx.securitySettings.plist"];
-        return [settings isKindOfClass:NSDictionary.class] ? settings : nil;
+        BOOL absent = NO;
+        settings = PXUAReadSecurityDictionaryAtPath(@"/var/mobile/Library/Preferences/com.weaponx.securitySettings.plist", &absent);
+        if (!absent) return settings;
+        settings = PXUAReadSecurityDictionaryAtPath(@"/private/var/mobile/Library/Preferences/com.weaponx.securitySettings.plist", NULL);
+        return settings;
     } @finally { settings = nil; }
 }
 #endif
@@ -578,7 +599,9 @@ static PXUAPolicyValues PXUACurrentPolicy(void) {
         os_unfair_lock_unlock(&gUAPolicyLock);
         if (hit) return values;
         settings = PXReadSecuritySettingsDict();
-        defaults = [[NSUserDefaults alloc] initWithSuiteName:@"com.weaponx.securitySettings"];
+        // Valid missing keys (including absent files) retain legacy fallback.
+        // A failed source read instead builds pure policy defaults for this TTL.
+        if (settings) defaults = [[NSUserDefaults alloc] initWithSuiteName:@"com.weaponx.securitySettings"];
         values = PXUABuildPolicy(settings, defaults);
         os_unfair_lock_lock(&gUAPolicyLock);
         if (epoch != gUAPolicyEpoch) {

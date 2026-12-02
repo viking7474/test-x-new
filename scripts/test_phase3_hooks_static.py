@@ -355,7 +355,7 @@ require("TLinkIOSTweak/JailbreakBypassHooks.x", [
 require("TLinkIOSTweak/LocaleTimeZoneHooks.x", [
     '%hook NSBundle', '- (NSArray<NSString *> *)preferredLocalizations',
     'PXPreferredLocalizationsProjection(original,',
-    'LTZPinnedPreferredLanguages()', 'LTZPinnedLocaleIdentifier()',
+    'LTZPinnedPreferredLanguages(settings)', 'LTZPinnedLocaleIdentifier(settings)',
 ])
 require("common/PXLocaleRuntimeProjection.m", [
     'PXPreferredLocalizationsProjection',

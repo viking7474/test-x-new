@@ -197,8 +197,8 @@ COVERED = {
         r"%hook NSBundle",
         r"preferredLocalizations",
         r"PXPreferredLocalizationsProjection\(original,",
-        r"LTZPinnedPreferredLanguages\(\)",
-        r"LTZPinnedLocaleIdentifier\(\)",
+        r"LTZPinnedPreferredLanguages\(settings\)",
+        r"LTZPinnedLocaleIdentifier\(settings\)",
     ],
     "TLinkIOSTweak/CanvasFingerprintHooks.x": [
         r"HTMLCanvasElement",

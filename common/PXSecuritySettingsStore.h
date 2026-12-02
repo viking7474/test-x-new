@@ -3,9 +3,12 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// Captured RootHide hosts never fall through to live sources. Live reads use
+/// canonical disk values; valid missing-key/absent-file reads may use the legacy
+/// canonical suite. Corrupt/unreadable sources and optional reader faults return nil.
 FOUNDATION_EXPORT id _Nullable PXReadSecuritySetting(NSString *key);
 /// NSNumber/NSString retain their legacy conversions; missing or malformed
-/// scalar types use the caller's default rather than sending unsafe selectors.
+/// scalar types, conversion faults and recursive scalar reads use the caller's default.
 FOUNDATION_EXPORT BOOL PXReadSecurityBool(NSString *key, BOOL defaultValue);
 FOUNDATION_EXPORT NSInteger PXReadSecurityInteger(NSString *key, NSInteger defaultValue);
 /// Merge one detached update packet in the shared source transaction. Empty is a no-op.

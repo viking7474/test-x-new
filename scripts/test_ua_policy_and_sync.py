@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""UA policy/main-thread sync source contracts; native Foundation facades require macOS."""
+"""UA policy/sync contracts; native real decoder + controlled providers require macOS."""
 from pathlib import Path
 import argparse
 import shutil
@@ -40,7 +40,17 @@ def source_contracts(source=None):
     assert 'view.valid ? view.securitySettings : nil' in root and 'PXUABuildPolicy(settings, nil)' in root
     assert 'objc_getAssociatedObject(view, &kPXRuntimeUAPolicy)' in root
     assert 'PXIOSVersionCacheTime' not in root and 'initWithSuiteName' not in root and 'PXReadSecuritySettingsDict' not in root
-    assert policy.count('dictionaryWithContentsOfFile:') == 2
+    assert 'dictionaryWithContentsOfFile:' not in policy
+    reader = method(s, 'static NSDictionary *PXUAReadSecurityDictionaryAtPath(NSString *path, BOOL *absent)')
+    assert 'if (absent) *absent = NO;' in reader and 'if (errno != ENOENT) return nil;' in reader
+    assert reader.index('if (errno != ENOENT) return nil;') < reader.index('if (absent) *absent = YES;')
+    assert 'lstat(path.fileSystemRepresentation, &st)' in reader
+    assert 'return PXReadRuntimeSourceDictionary(path, NULL);' in reader and '@finally { path = nil; }' in reader
+    resolver = method(s, 'static NSDictionary *PXReadSecuritySettingsDict(void)')
+    assert resolver.count('PXUAReadSecurityDictionaryAtPath(') == 2
+    assert resolver.index('if (!absent) return settings;') < resolver.index('@"/private/var/')
+    assert 'if (settings) defaults = [[NSUserDefaults alloc]' in current
+    assert '#import "PXRuntimeSourceStore.h"' in s
     assert 'isKindOfClass:NSNumber.class' in policy and 'isKindOfClass:NSString.class' in policy
     assert 'if (!value) value = [defaults objectForKey:key];' in policy
     assert 'NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality' in sync
@@ -72,7 +82,13 @@ def source_contracts(source=None):
     assert settings.count('PXUAPolicyInvalidate();') == 1
     assert 'scripts/test_ua_policy_and_sync.py --native' in (ROOT / '.github/workflows/build-ios-arm.yml').read_text()
     assert 'scripts/test_ua_policy_and_sync.py' in (ROOT / 'scripts/release_hardening.py').read_text()
-    check_macro_arity((ROOT / 'tests/PXUAPolicySyncTests.m').read_text(encoding='utf-8'), 'ua-policy-sync')
+    fixture = (ROOT / 'tests/PXUAPolicySyncTests.m').read_text(encoding='utf-8')
+    for token in ('PolicyDiskTests();', 'PXReadRuntimeSourceDictionary(mapped, error)',
+                  'gAliasPresenceError = EACCES', 'gPrimaryPresenceError = EACCES',
+                  '64 * 1024 * 1024 + 1', 'symlink(gAliasPath.fileSystemRepresentation',
+                  'failed canonical source skips pathname alias and defaults backend'):
+        assert token in fixture, token
+    check_macro_arity(fixture, 'ua-policy-sync')
     print('PASS: UA policy/main-thread sync source contracts (native WebKit/device behavior not implied)')
 
 
@@ -80,9 +96,9 @@ def generate_native_fragments(folder):
     s = HOOK.read_text(encoding='utf-8')
     policy, sync = regions(s)
     # Dependency substitution only: keep real packet, cache, builder and sync bodies.
-    policy = policy.replace('[NSDictionary dictionaryWithContentsOfFile:', 'PXFixtureRead(')
-    policy = policy.replace('com.weaponx.securitySettings.plist"];', 'com.weaponx.securitySettings.plist");')
-    assert policy.count('PXFixtureRead(') == 2
+    assert policy.count('lstat(') == 1 and policy.count('PXReadRuntimeSourceDictionary(') == 1
+    policy = policy.replace('lstat(', 'PXFixtureLstat(')
+    policy = policy.replace('PXReadRuntimeSourceDictionary(', 'PXFixtureDictionary(')
     policy = policy.replace('NSUserDefaults', 'PXFixtureDefaults')
     fresh = method(s, 'static BOOL PXIOSVersionTimeIsFresh(double now, double loadedAt, BOOL valid, double ttl)')
     (folder / 'PXUAPolicy.inc').write_text(fresh + '\n' + policy, encoding='utf-8')
@@ -98,7 +114,9 @@ def native_tests():
                 binary = folder / (scheme + '-' + mode)
                 print('UA policy/sync native matrix:', scheme, mode, flush=True)
                 subprocess.run(['xcrun', 'clang', '-O0', '-fobjc-arc', '-fblocks', '-fexceptions', '-fobjc-exceptions', flag,
-                                '-Wall', '-Wextra', '-Werror=implicit-function-declaration', '-I', str(folder), *defines,
+                                '-Wall', '-Wextra', '-Werror=implicit-function-declaration', '-I', str(folder),
+                                '-I', str(ROOT / 'common'), *defines,
+                                str(ROOT / 'common/PXRuntimeSourceStore.m'), str(ROOT / 'common/PXRuntimePublisher.m'),
                                 str(ROOT / 'tests/PXUAPolicySyncTests.m'), '-framework', 'Foundation', '-framework', 'CoreFoundation',
                                 '-o', str(binary)], cwd=ROOT, check=True, timeout=60)
                 subprocess.run([str(binary)], cwd=ROOT, check=True, timeout=60)

@@ -1,7 +1,7 @@
 # Kế hoạch triển khai sau audit iOS tweak
 
 Ngày chốt: 2026-10-24. Baseline source: `b0d35c6`.
-Cập nhật đối soát: **2026-12-01**, baseline `c8d08d0` (gồm Patch 8H). **Đợt 1 CLOSED_SCOPE; Đợt 2 IN_PROGRESS (R2A/R2B); toàn chương trình PARTIAL; release NOT_READY.**
+Cập nhật đối soát: **2026-12-01**, baseline `c8d08d0` (gồm Patch 8H). **Đợt 1 CLOSED_SCOPE; Đợt 2 IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F); toàn chương trình PARTIAL; release NOT_READY.**
 
 Bảng trạng thái có thẩm quyền hiện tại: [Audit closure status](audit-implementation/AUDIT-CLOSURE-STATUS-2026-12-01.md). Tách rõ implementation, bằng chứng CI/package và device acceptance; các mục “pending” trong nhật ký patch bên dưới phản ánh thời điểm viết, không tự động là trạng thái hiện tại. Không suy ra tỷ lệ hoàn thành từ số patch hoặc assertion.
 
@@ -298,7 +298,7 @@ Thứ tự thiết kế ban đầu: `Patch 1 -> 2 -> 3 -> 4A/4B/4C -> 5 -> 6 -> 
 Các đợt chốt hiện tại có ID/exit criteria tại [bảng closure](audit-implementation/AUDIT-CLOSURE-STATUS-2026-12-01.md):
 
 1. **Đợt 1 — CLOSED_SCOPE:** trạng thái/evidence, scope và movement decision. Không có thay đổi runtime.
-2. **Đợt 2 — IN_PROGRESS (R2A/R2B):** R2-01 authority/remaining writers-readers; R2-02 lifecycle/publication; R2-03 disposition open correctness/compatibility findings trong các flow đang hỗ trợ. Chỉ sửa gap có evidence, không mở refactor vô hạn.
+2. **Đợt 2 — IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F):** R2-01 authority/remaining writers-readers; R2-02 lifecycle/publication; R2-03 disposition open correctness/compatibility findings trong các flow đang hỗ trợ. Chỉ sửa gap có evidence, không mở refactor vô hạn.
 3. **Đợt 3 — PENDING_EVIDENCE:** R3-01 latest native/build/package logs và actual architecture; R3-02 device/package/sign-off đúng commit/artifact.
 4. **Đợt 4 — PENDING_EVIDENCE:** R4-01 profiling trước/sau, R4-02 tối ưu theo dữ liệu nếu cần, regression rồi release sign-off.
 
@@ -802,6 +802,31 @@ New real-source/lifecycle/deletion fixture với exact compatibility methods và
 
 New exact 14-function Foundation/POSIX fixture enroll rootful/RootHide × plain ARC/ARC-EH recipes, differential old fallback, malformed/error/special leaves, reentry/errno/FD, canonical replacement/appearance và path/ID propagation cases. Local 79/80 Python + 4/4 Node; source/RootHide gates, 18 negative controls, extraction/CHECK/recipe capture/diff/preservation pass; Keychain Windows failure giữ baseline. Không native compiler/Theos/device/benchmark pass local. R2A files, actual hooks/ctor/captured parser/bootstrap/AIDA64 fix/ElleKit/package/source engine/movement không đổi. Manifest chỉ thêm reader notes, giữ counts/statuses/H5S-partial. R2-01/R2-02/R2-03 vẫn mở ngoài boundary vừa sửa, release NOT_READY.
 
+
+#### R2C — Shared security reader error authority / key và conversion boundaries (2026-12-01)
+
+[Báo cáo R2C](audit-implementation/PATCH-R2C-security-reader-error-authority.md), baseline cd5899e, sửa PXReadSecuritySetting dùng legacy defaults khi canonical decode/read fail: existing PXReadRuntimeSourceDictionary phân biệt error với valid/absent dictionary; errors trả nil, còn valid missing-key/absence fallback giữ nguyên suite cũ. Key detach trước providers, separate raw/conversion TLS guards, optional catch và named finally/errno cleanup; valid raw values/NSNumber/NSString conversions/caller defaults và captured-only RootHide branch giữ nguyên. Không thêm cache/queue/lock/IPC hay sửa writer/mirror/rollback/source engine/hook/ctor/bootstrap/AIDA64 fix/ElleKit/package/movement.
+
+New exact three-reader fixture link real disk decoder/publisher dependency/snapshot class với role/defaults facades và controlled temp source; enroll bốn scheme × ARC compile/run pairs. Differential stale fallback, missing-vs-error/false/type/source bounds, key mutation, backend/role/conversion faults/reentry, no-live RootHide branch và selected lifetime cases được nối CI. Local 80/81 Python + 4/4 Node; source/RootHide gates, 14 negatives, extraction/CHECK/recipe capture/preservation/diff pass; Keychain Windows failure như trước. Không native/Theos/device/benchmark mới tại Windows. Manifest chỉ reader evidence, giữ counts/statuses/H5S-partial; canonical/defaults/cfprefsd physical authority, independent readers và R2-02/R2-03 còn mở; release NOT_READY.
+
+
+#### R2D — UA security errors / initial independent-reader disposition (2026-12-01)
+
+[Báo cáo R2D](audit-implementation/PATCH-R2D-UA-security-reader-authority.md) sửa rootful UA policy thử pathname alias/defaults sau failed canonical decode/read. Chỉ ENOENT cho alias; bounded source decoder giữ error/valid dictionary distinction; nil/error không tạo defaults suite, valid missing-key/absent fallback và policy defaults giữ nguyên. Cache 1 giây/epoch/revision/reentry, captured RootHide policy, bootstrap/ElleKit/package không đổi. Existing UA matrix thêm real decoder/tempfile + controlled backend faults và warm error/no-live-lookup checks, vẫn bốn scheme × ARC pairs trong gate đã enroll.
+
+R2-03 bắt đầu initial security-reader cohort: Theme/AppVersion không có cùng fallback discrepancy ở boundary đã kiểm; LTZ malformed scalar/array/repeated-read/captured authority còn OPEN để xử lý tiếp. Local 80/81 Python + 4/4 Node; Keychain Windows permission failure như baseline, source/RootHide gates và 10 negatives/extraction/CHECK/recipe/preservation/diff pass; native build/runtime chờ macOS CI. Không nâng manifest enrollment hoặc full source/device/performance claims; R2-01–03/R3/R4 và release vẫn mở.
+
+#### R2E — Locale/timezone typed one-read projection và fallback/reentry (2026-12-01)
+
+[Báo cáo R2E](audit-implementation/PATCH-R2E-locale-timezone-boundaries.md) sửa collection scalar selector crashes, invalid preferred-language output, CF factory NULL fallback và repeated settings reads trong active LTZ hooks. Shared preparation đọc một dictionary/call, guards reentry và cleanup optional failures; original dispatch giữ counts/ownership/buffers và exception propagation. C guards/finally bảo vệ native exits và own TZ capture/mutation reentry; giữ existing reassert/restore behavior, ctor/observers/JS script policy. LTZ live-file authority của rootful/RootHide chưa migrate, raw read bounds/source consistency, notification ordering và WebKit controller lifecycle vẫn OPEN.
+
+Fixture mới extract actual helpers/14 hook bodies/Web predicate, real Foundation/CF/projection module + dependency facades, bốn scheme × ARC pairs trong CI/release. Local 81/82 Python + 4/4 Node, source/RootHide gates và negative/extraction/CHECK/recipe/preservation/diff pass; Keychain permission baseline giữ nguyên. Chưa native/Theos/device/benchmark pass tại Windows. R2-01–03/R3/R4 và release vẫn mở; không nâng manifest enrollment/counts/H5S-partial hoặc sửa movement/Backup-Restore scope.
+
+#### R2F — Locale Web staging / actual scripts và controller lifetime (2026-12-01)
+
+[Báo cáo R2F](audit-implementation/PATCH-R2F-locale-web-staging.md) sửa LTZ memo false-hit sau script clear/partial mutation và stage null khi scope-off trên previously installed controller. Canonical owner/LTZ helper có main-thread/per-controller reentry guards, named cleanup; active JSON error không được memoize thành success, desired name detach. Giữ v1 JS bytes/config template, document-start/all-frames, child order/other-child exceptions và constructors/observers/Logos hook bodies. Background staging skip thay vì queue/block; later main pass là cơ hội repair, không phải unconditional guarantee.
+
+History bound vẫn OPEN: append changes chưa compact, Node counterexample chứng minh naive pruning có thể đổi foreign observations. Captured LTZ authority, immediate/global/live-document revocation/offscreen delivery/content worlds và full Canvas/native lifetimes chưa đóng. New six-body native fixture × bốn scheme/ARC pairs và Node VM gate enroll; local 82/83 Python + 5/5 Node, source/RootHide gates/18 negatives/extraction/CHECK/recipe/preservation/diff pass; Keychain permission baseline giữ nguyên. Native/Logos/Theos/device/performance pending. Không nâng manifest 19/25/statuses/H5S-partial hoặc release NOT_READY.
 
 ## 6. Tóm tắt lịch sử trước đối soát Đợt 1
 
