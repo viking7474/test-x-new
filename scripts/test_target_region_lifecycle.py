@@ -41,7 +41,7 @@ def source_contracts():
     assert '__weak UISwitch *weakSender = sender' in toggle and '[current setOn:[result[@"enabled"] boolValue]' in toggle
     assert 'syncWithApply:^NSDictionary *' in sync and '__weak typeof(self) weakSelf' in sync
     assert 'NSURLSession' not in sync and 'writeToFile:' not in sync and 'PXWriteSecurityBool' not in toggle
-    assert apply.index('persistPinnedTargetRegionFromResponse:') < apply.index('savePinnedLocation:') < apply.index('writeToFile:') < apply.index('[self publishTargetRegionChanged]')
+    assert apply.index('persistPinnedTargetRegionFromResponse:') < apply.index('savePinnedLocation:') < apply.index('PXWriteGPSPreferences(') < apply.index('[self publishTargetRegionChanged]')
     fixture = read('tests/PXTargetRegionLifecycleTests.m')
     for case in ('stale sync response cannot write source GPS cache or notifications',
                  'duplicate sync completion has no repeated effects', 'toggle invalidates pending sync before any apply effects',
@@ -75,6 +75,7 @@ def native_tests():
             try:
                 subprocess.run(['xcrun', 'clang', '-fobjc-arc', '-fblocks', '-Wall', '-Wextra', '-Werror=implicit-function-declaration',
                                 '-I', str(ROOT / 'common'), '-I', str(folder), *defines,
+                                str(ROOT / 'common/PXGPSPreferencesWriter.m'), str(ROOT / 'common/PXRuntimeSourceStore.m'), str(ROOT / 'common/PXRuntimePublisher.m'),
                                 str(ROOT / 'tests/PXTargetRegionLifecycleTests.m'), '-framework', 'Foundation',
                                 '-framework', 'CoreFoundation', '-framework', 'CoreLocation', '-o', str(binary)], check=True, cwd=ROOT, timeout=60)
                 for _ in range(3):

@@ -2,6 +2,7 @@
 #import "TLinkIOSLogging.h"
 #import "PXPaths.h"
 #import "PXRuntimeSourceStore.h"
+#import "PXGPSPreferencesWriter.h"
 #import <objc/runtime.h>
 #include <errno.h>
 #include <math.h>
@@ -11,6 +12,10 @@
 // GPS remains a separate live preference file under both package schemes.
 // These helpers do not enroll it into the captured runtime snapshot schema.
 static __thread BOOL gPXGPSReadingPreferences, gPXGPSConvertingPin;
+static __thread BOOL gPXGPSCommandPreparing;
+typedef NS_ENUM(NSUInteger, PXGPSCommandKind) {
+    PXGPSSaveOnly, PXGPSEnablePin, PXGPSRemovePin, PXGPSToggleOn, PXGPSToggleOff
+};
 
 static double PXGPSCacheNow(void) {
     int savedErrno = errno;
@@ -123,10 +128,14 @@ NSDate *lastCacheRefreshTime = nil;  // Shared between shouldSpoofApp and refres
 
 - (CLLocationCoordinate2D)resolvedSpoofCoordinate;
 - (void)loadInitialGPSState;
+- (BOOL)commitGPSUpdates:(NSDictionary *)updates removing:(NSArray *)keys kind:(PXGPSCommandKind)kind error:(NSError **)error;
+- (void)publishGPSLocationChange:(NSDictionary *)info;
 
 @end
 
 @implementation LocationSpoofingManager
+
+@synthesize positionVariationsEnabled = _positionVariationsEnabled;
 
 #pragma mark - Singleton
 
@@ -246,106 +255,125 @@ NSDate *lastCacheRefreshTime = nil;  // Shared between shouldSpoofApp and refres
 }
 
 - (void)enableSpoofingWithLatitude:(double)latitude longitude:(double)longitude {
-    // Validate coordinates
-    if (!PXGPSCoordinatesValid(latitude, longitude)) {
-        PXLog(@"[WeaponX] Cannot enable GPS spoofing with invalid coordinates: %.6f, %.6f", latitude, longitude);
-        return;
-    }
-    
-    double cacheTime = PXGPSCacheNow();
-    NSDictionary *retiredPin = nil;
+    NSError *error = nil;
     @try {
-        @synchronized(self) {
-            retiredPin = _cachedPinnedLocation;
-            _gpsStateEpoch++; _pinnedLocationCacheEpoch++;
-            // Always enable the toggle when setting coordinates
-            self.spoofingToggleState = YES;
-            self.spoofingEnabled = YES;
-            _gpsCoordinateKnown = YES;
-            self.latitude = latitude;
-            self.longitude = longitude;
-            self.locationSpoofSnapshot = nil;
-
-            // Update cached location in memory
-            self.cachedPinnedLocation = @{
-                @"latitude": @(latitude),
-                @"longitude": @(longitude)
-            };
-            self.lastPinnedLocationReadTime = cacheTime;
-        }
-    } @finally { retiredPin = nil; }
-    
-    // Save location as PinnedLocation
-    @try {
-        // Save both the location and toggle state
-        [self saveSpoofingLocation:@{
-            @"latitude": @(latitude),
-            @"longitude": @(longitude)
-        }];
-        
-        // Make sure toggle is saved as enabled
-        [self saveSpoofingToggleState:YES];
-        
-        PXLog(@"[WeaponX] GPS Spoofing enabled with toggle ON at %.6f, %.6f", latitude, longitude);
-        
-        // Post notification for time zone spoofing to update based on location
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"com.weaponx.locationSpoofingChanged" 
-                                                            object:nil 
-                                                          userInfo:@{
-                                                              @"latitude": @(latitude),
-                                                              @"longitude": @(longitude),
-                                                              @"enabled": @YES
-                                                          }];
-    } @catch (NSException *exception) {
-        PXLog(@"[WeaponX] Exception while enabling GPS spoofing: %@", exception);
-    }
+        if (![self enableSpoofingWithLatitude:latitude longitude:longitude error:&error]) PXLog(@"[WeaponX] GPS command failed: %@", error);
+    } @finally { error = nil; }
 }
 
 - (void)disableSpoofing {
-    NSDictionary *retiredPin = nil;
+    NSError *error = nil;
     @try {
-        @synchronized(self) {
-            retiredPin = _cachedPinnedLocation;
-            _gpsStateEpoch++; _pinnedLocationCacheEpoch++;
-            // Disable actual spoofing but keep toggle state as is
-            self.spoofingEnabled = NO;
-            _gpsCoordinateKnown = NO;
-            self.latitude = 0.0;
-            self.longitude = 0.0;
-            self.cachedPinnedLocation = nil;
-            self.lastPinnedLocationReadTime = 0;
-            self.locationSpoofSnapshot = nil;
+        if (![self disableSpoofingWithError:&error]) PXLog(@"[WeaponX] GPS command failed: %@", error);
+    } @finally { error = nil; }
+}
+
+- (BOOL)commitGPSUpdates:(NSDictionary *)updates removing:(NSArray *)keys kind:(PXGPSCommandKind)kind error:(NSError **)error {
+    if (error) *error = nil;
+    if (gPXGPSCommandPreparing) {
+        if (error) *error = [NSError errorWithDomain:@"WeaponXGPS" code:1 userInfo:@{NSLocalizedDescriptionKey: @"Reentrant GPS command rejected"}];
+        return NO;
+    }
+    gPXGPSCommandPreparing = YES;
+    NSString *path = nil;
+    PXGPSWriteReceipt *receipt = nil;
+    NSDictionary *pin = nil, *retiredPin = nil;
+    PXLocationSpoofSnapshot *retiredSnapshot = nil;
+    @try {
+        if (kind > PXGPSToggleOff) {
+            if (error) *error = [NSError errorWithDomain:@"WeaponXGPS" code:5 userInfo:@{NSLocalizedDescriptionKey: @"Invalid GPS command"}];
+            return NO;
         }
-    } @finally { retiredPin = nil; }
-    
-    @try {
-        NSString *plistPath = [self spoofingPlistPath];
-        
-        // Load existing settings
-        NSMutableDictionary *settings = [NSMutableDictionary dictionaryWithContentsOfFile:plistPath];
-        if (settings) {
-            // Remove PinnedLocation but keep toggle state
-            [settings removeObjectForKey:@"PinnedLocation"];
-            
-            // Write to file
-            BOOL success = [settings writeToFile:plistPath atomically:YES];
-            if (!success) {
-                PXLog(@"[WeaponX] Failed to remove pinned location");
+        path = [self spoofingPlistPath];
+        receipt = PXWriteGPSPreferences(path, updates, keys, error);
+        if (!receipt) return NO;
+        if (kind == PXGPSSaveOnly) return YES;
+        pin = PXGPSCopyValidatedPin(receipt.settings[@"PinnedLocation"]);
+        double latitude = NAN, longitude = NAN;
+        BOOL valid = PXGPSPinCoordinates(pin, &latitude, &longitude);
+        if (kind == PXGPSEnablePin && !valid) {
+            if (error) *error = [NSError errorWithDomain:@"WeaponXGPS" code:2 userInfo:@{NSLocalizedDescriptionKey: @"GPS saved but state adoption failed", @"gpsVerified": @YES}];
+            return NO;
+        }
+        double now = PXGPSCacheNow();
+        @synchronized(self) {
+            // Atomic scalar receipt check: never wait for writer I/O while
+            // holding this manager's monitor. No writer gate acquires self.
+            if (!PXGPSWriteReceiptIsCurrent(receipt)) {
+                if (error) *error = [NSError errorWithDomain:@"WeaponXGPS" code:3 userInfo:@{NSLocalizedDescriptionKey: @"GPS command superseded after save", @"gpsVerified": @YES}];
+                return NO;
+            }
+            retiredPin = _cachedPinnedLocation; retiredSnapshot = _locationSpoofSnapshot;
+            _gpsStateEpoch++; _pinnedLocationCacheEpoch++;
+            if (kind == PXGPSEnablePin) {
+                _spoofingToggleState = YES; _spoofingEnabled = YES; _gpsCoordinateKnown = YES;
+                _latitude = latitude; _longitude = longitude;
+                _cachedPinnedLocation = pin; _lastPinnedLocationReadTime = now; _locationSpoofSnapshot = nil;
+            } else if (kind == PXGPSRemovePin) {
+                _spoofingEnabled = NO; _gpsCoordinateKnown = NO; _latitude = 0; _longitude = 0;
+                _cachedPinnedLocation = nil; _lastPinnedLocationReadTime = 0; _locationSpoofSnapshot = nil;
+            } else if (kind == PXGPSToggleOn) {
+                _spoofingToggleState = YES; _spoofingEnabled = valid;
+                if (valid) { _latitude = latitude; _longitude = longitude; _gpsCoordinateKnown = YES; }
+                _cachedPinnedLocation = pin; _lastPinnedLocationReadTime = now;
+            } else {
+                _spoofingToggleState = NO; _spoofingEnabled = NO;
             }
         }
-        
-        PXLog(@"[WeaponX] Pinned location removed, toggle state remains %@", 
-              self.spoofingToggleState ? @"ON" : @"OFF");
-              
-        // Post notification for time zone spoofing to know location spoofing was disabled
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"com.weaponx.locationSpoofingChanged" 
-                                                            object:nil 
-                                                          userInfo:@{
-                                                              @"enabled": @NO
-                                                          }];
-    } @catch (NSException *exception) {
-        PXLog(@"[WeaponX] Exception while removing pinned location: %@", exception);
+        return YES;
+    } @catch (__unused NSException *exception) {
+        if (error) *error = [NSError errorWithDomain:@"WeaponXGPS" code:4 userInfo:@{NSLocalizedDescriptionKey: @"GPS command failed"}];
+        return NO;
+    } @finally {
+        path = nil; receipt = nil; pin = nil; retiredPin = nil; retiredSnapshot = nil;
+        updates = nil; keys = nil; gPXGPSCommandPreparing = NO;
     }
+}
+
+- (void)publishGPSLocationChange:(NSDictionary *)info {
+    @try {
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"com.weaponx.locationSpoofingChanged" object:nil userInfo:info];
+    } @catch (__unused NSException *exception) {
+        // Source/RAM commit already succeeded; observer failure is not rollback.
+    } @finally { info = nil; }
+}
+
+- (BOOL)enableSpoofingWithLatitude:(double)latitude longitude:(double)longitude error:(NSError **)error {
+    NSDictionary *pin = nil, *updates = nil, *info = nil;
+    @try {
+        pin = @{@"latitude": @(latitude), @"longitude": @(longitude)};
+        updates = @{@"PinnedLocation": pin, @"GPSSpoofingToggleEnabled": @YES};
+        info = @{@"latitude": @(latitude), @"longitude": @(longitude), @"enabled": @YES};
+        if (![self commitGPSUpdates:updates removing:@[] kind:PXGPSEnablePin error:error]) return NO;
+        [self publishGPSLocationChange:info];
+        return YES;
+    } @finally { pin = nil; updates = nil; info = nil; }
+}
+
+- (BOOL)disableSpoofingWithError:(NSError **)error {
+    NSDictionary *info = nil;
+    @try {
+        info = @{@"enabled": @NO};
+        if (![self commitGPSUpdates:@{} removing:@[@"PinnedLocation"] kind:PXGPSRemovePin error:error]) return NO;
+        [self publishGPSLocationChange:info];
+        return YES;
+    } @finally { info = nil; }
+}
+
+- (BOOL)setSpoofingToggleEnabled:(BOOL)enabled error:(NSError **)error {
+    return [self commitGPSUpdates:@{@"GPSSpoofingToggleEnabled": @(enabled)} removing:@[]
+        kind:enabled ? PXGPSToggleOn : PXGPSToggleOff error:error];
+}
+
+- (BOOL)saveSpoofingLocation:(NSDictionary *)location error:(NSError **)error {
+    @try {
+        return [self commitGPSUpdates:location ? @{@"PinnedLocation": location} : @{@"PinnedLocation": @[]}
+            removing:@[] kind:PXGPSSaveOnly error:error];
+    } @finally { location = nil; }
+}
+
+- (BOOL)saveSpoofingToggleState:(BOOL)enabled error:(NSError **)error {
+    return [self commitGPSUpdates:@{@"GPSSpoofingToggleEnabled": @(enabled)} removing:@[] kind:PXGPSSaveOnly error:error];
 }
 
 #pragma mark - Settings Management
@@ -374,35 +402,10 @@ NSDate *lastCacheRefreshTime = nil;  // Shared between shouldSpoofApp and refres
 }
 
 - (void)saveSpoofingLocation:(NSDictionary *)location {
-    if (!location || !location[@"latitude"] || !location[@"longitude"]) {
-        PXLog(@"[WeaponX] Cannot save invalid spoofing location");
-        return;
-    }
-    
+    NSError *error = nil;
     @try {
-        NSString *plistPath = [self spoofingPlistPath];
-        
-        // Load existing settings or create new dictionary
-        NSMutableDictionary *settings = [NSMutableDictionary dictionaryWithContentsOfFile:plistPath];
-        if (!settings) {
-            settings = [NSMutableDictionary dictionary];
-        }
-        
-        // Save as PinnedLocation
-        settings[@"PinnedLocation"] = location;
-        
-        // Write to file
-        BOOL success = [settings writeToFile:plistPath atomically:YES];
-        if (!success) {
-            PXLog(@"[WeaponX] Failed to save pinned location");
-        } else {
-            PXLog(@"[WeaponX] Saved pinned location: %.6f, %.6f", 
-                  [location[@"latitude"] doubleValue], 
-                  [location[@"longitude"] doubleValue]);
-        }
-    } @catch (NSException *exception) {
-        PXLog(@"[WeaponX] Exception saving spoofing location: %@", exception);
-    }
+        if (![self saveSpoofingLocation:location error:&error]) PXLog(@"[WeaponX] GPS command failed: %@", error);
+    } @finally { error = nil; location = nil; }
 }
 
 - (NSDictionary *)loadSpoofingLocation {
@@ -620,6 +623,31 @@ NSDate *lastCacheRefreshTime = nil;  // Shared between shouldSpoofApp and refres
 
 - (PXLocationSpoofSnapshot *)currentSpoofSnapshot {
     return [self buildSpoofSnapshotAdvancingGeneration:NO];
+}
+
+- (PXLocationSensorState)currentSensorState {
+    PXLocationSpoofSnapshot *snapshot = nil;
+    @try {
+        snapshot = [self currentSpoofSnapshot];
+        if (!snapshot) return (PXLocationSensorState){0};
+        // Every scalar comes from this immutable generation, including raw
+        // speed/course. Do not mix current manager getters with an older model.
+        return (PXLocationSensorState){
+            .active = YES,
+            .speed = snapshot.sourceSpeed,
+            .course = snapshot.sourceHeading,
+            .transportationMode = snapshot.sourceTransportationMode,
+            .generation = snapshot.generation,
+        };
+    } @finally { snapshot = nil; }
+}
+
+- (BOOL)positionVariationsEnabled {
+    @synchronized(self) { return _positionVariationsEnabled; }
+}
+
+- (void)setPositionVariationsEnabled:(BOOL)enabled {
+    @synchronized(self) { _positionVariationsEnabled = enabled; }
 }
 
 - (PXLocationSpoofSnapshot *)advanceSpoofSnapshotForUpdate {
@@ -874,28 +902,10 @@ NSDate *lastCacheRefreshTime = nil;  // Shared between shouldSpoofApp and refres
 }
 
 - (void)saveSpoofingToggleState:(BOOL)enabled {
+    NSError *error = nil;
     @try {
-        NSString *plistPath = [self spoofingPlistPath];
-        
-        // Load existing settings or create new dictionary
-        NSMutableDictionary *settings = [NSMutableDictionary dictionaryWithContentsOfFile:plistPath];
-        if (!settings) {
-            settings = [NSMutableDictionary dictionary];
-        }
-        
-        // Update toggle state
-        settings[@"GPSSpoofingToggleEnabled"] = @(enabled);
-        
-        // Write to file
-        BOOL success = [settings writeToFile:plistPath atomically:YES];
-        if (!success) {
-            PXLog(@"[WeaponX] Failed to save GPS spoofing toggle state");
-        } else {
-            PXLog(@"[WeaponX] Saved GPS spoofing toggle state: %@", enabled ? @"ON" : @"OFF");
-        }
-    } @catch (NSException *exception) {
-        PXLog(@"[WeaponX] Exception saving spoofing toggle state: %@", exception);
-    }
+        if (![self saveSpoofingToggleState:enabled error:&error]) PXLog(@"[WeaponX] GPS command failed: %@", error);
+    } @finally { error = nil; }
 }
 
 - (BOOL)loadSpoofingToggleState {
@@ -915,45 +925,17 @@ NSDate *lastCacheRefreshTime = nil;  // Shared between shouldSpoofApp and refres
 }
 
 - (void)enableSpoofingToggle {
-    @synchronized(self) {
-        uint64_t epoch = ++_gpsStateEpoch;
-        self.spoofingToggleState = YES;
-        
-        // Check if we have a pinned location to use
-        NSDictionary *pinnedLocation = [self directReadPinnedLocationFromFile];
-        // Reentrant cold commands must not publish the older intent.
-        if (epoch != _gpsStateEpoch) return;
-        if (pinnedLocation) {
-            // We have a pinned location, enable actual spoofing
-            self.latitude = [pinnedLocation[@"latitude"] doubleValue];
-            self.longitude = [pinnedLocation[@"longitude"] doubleValue];
-            self.spoofingEnabled = YES;
-            _gpsCoordinateKnown = YES;
-            
-            PXLog(@"[WeaponX] GPS Spoofing Toggle turned ON, using pinned location at %.6f, %.6f",
-                  self.latitude, self.longitude);
-        } else {
-            // No pinned location, can't spoof yet
-            self.spoofingEnabled = NO;
-            PXLog(@"[WeaponX] GPS Spoofing Toggle turned ON, but no pinned location available");
-        }
-    }
-    
-    // Save toggle state to plist
-    [self saveSpoofingToggleState:YES];
+    NSError *error = nil;
+    @try {
+        if (![self setSpoofingToggleEnabled:YES error:&error]) PXLog(@"[WeaponX] GPS command failed: %@", error);
+    } @finally { error = nil; }
 }
 
 - (void)disableSpoofingToggle {
-    @synchronized(self) {
-        _gpsStateEpoch++;
-        self.spoofingToggleState = NO;
-        self.spoofingEnabled = NO;
-    }
-    
-    // Save toggle state to plist
-    [self saveSpoofingToggleState:NO];
-    
-    PXLog(@"[WeaponX] GPS Spoofing Toggle turned OFF");
+    NSError *error = nil;
+    @try {
+        if (![self setSpoofingToggleEnabled:NO error:&error]) PXLog(@"[WeaponX] GPS command failed: %@", error);
+    } @finally { error = nil; }
 }
 
 // Get the current toggle state
@@ -1098,8 +1080,12 @@ NSDate *lastCacheRefreshTime = nil;  // Shared between shouldSpoofApp and refres
     }
     
     // Store the reported values
-    _lastReportedSpeed = speed;
-    _lastReportedCourse = course;
+    // Publish the pair under the same monitor used by snapshot construction.
+    // Legacy trajectory history/configuration below remains a separate audit.
+    @synchronized(self) {
+        _lastReportedSpeed = speed;
+        _lastReportedCourse = course;
+    }
     
     // Add realistic jitter if enabled
     double jitterLat = 0.0;

@@ -2693,38 +2693,27 @@ static void PXLocationDelegateAttachSnapshot(id object, id snapshot) {
 
 // Snapshot of the spoof decision + motion inputs, captured ONCE per sample so the
 // synchronous getter and the async push callback run byte-for-byte identical logic.
-typedef struct {
-    BOOL active;   // spoofing enabled AND this bundle is in scope
-    double speed;  // lastReportedSpeed (m/s)
-    double course; // lastReportedCourse (degrees)
-    TransportationMode transportationMode;
-    NSUInteger generation;
-} PXSensorSnapshot;
+// Shared layout keeps direct and push consumers on the same manager tuple.
+typedef PXLocationSensorState PXSensorSnapshot;
+static __thread BOOL gPXSensorPreparing;
 
 static PXSensorSnapshot PXCurrentSensorSnapshot(void) {
-    PX_RUNTIME_READ_OPERATION;
-    PXSensorSnapshot snap = (PXSensorSnapshot){
-        .active = NO,
-        .speed = 0.0,
-        .course = 0.0,
-        .transportationMode = TransportationModeStationary,
-        .generation = 0,
-    };
+    if (gPXSensorPreparing) return (PXSensorSnapshot){0};
+    gPXSensorPreparing = YES;
+    LocationSpoofingManager *manager = nil;
+    NSString *bundleID = nil;
     @try {
-        LocationSpoofingManager *manager = [LocationSpoofingManager sharedManager];
-        if (!manager || ![manager isSpoofingEnabled]) return snap;
-        NSString *bundleID = [[NSBundle mainBundle] bundleIdentifier];
-        if (!PXLocationManagerShouldSpoof(manager, bundleID)) return snap;
-        snap.active = YES;
-        snap.speed = manager.lastReportedSpeed;
-        snap.course = manager.lastReportedCourse;
-        snap.transportationMode = manager.transportationMode;
-        PXLocationSpoofSnapshot *locationSnapshot = [manager currentSpoofSnapshot];
-        snap.generation = locationSnapshot.generation;
+        PX_RUNTIME_READ_OPERATION;
+        manager = [LocationSpoofingManager sharedManager];
+        if (!manager || ![manager isSpoofingEnabled]) return (PXSensorSnapshot){0};
+        bundleID = [[NSBundle mainBundle] bundleIdentifier];
+        if (!PXLocationManagerShouldSpoof(manager, bundleID)) return (PXSensorSnapshot){0};
+        // A nil/off snapshot cannot leave a partially active sensor projection.
+        return [manager currentSensorState];
     } @catch (__unused NSException *exception) {
-        // Intentionally silent: runs at sensor-callback frequency (no log spam).
-    }
-    return snap;
+        // Intentionally silent at sensor frequency; discard partial preparation.
+        return (PXSensorSnapshot){0};
+    } @finally { bundleID = nil; manager = nil; gPXSensorPreparing = NO; }
 }
 
 // Associated-object keys marking a CoreMotion sample with an override struct. The accessor

@@ -1,7 +1,7 @@
 # Kế hoạch triển khai sau audit iOS tweak
 
 Ngày chốt: 2026-10-24. Baseline source: `b0d35c6`.
-Cập nhật đối soát: **2026-12-01**, baseline `c8d08d0` (gồm Patch 8H). **Đợt 1 CLOSED_SCOPE; Đợt 2 IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H/R2I/R2J/R2K); toàn chương trình PARTIAL; release NOT_READY.**
+Cập nhật đối soát: **2026-12-01**, baseline `c8d08d0` (gồm Patch 8H). **Đợt 1 CLOSED_SCOPE; Đợt 2 IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H/R2I/R2J/R2K/R2L); toàn chương trình PARTIAL; release NOT_READY.**
 
 Bảng trạng thái có thẩm quyền hiện tại: [Audit closure status](audit-implementation/AUDIT-CLOSURE-STATUS-2026-12-01.md). Tách rõ implementation, bằng chứng CI/package và device acceptance; các mục “pending” trong nhật ký patch bên dưới phản ánh thời điểm viết, không tự động là trạng thái hiện tại. Không suy ra tỷ lệ hoàn thành từ số patch hoặc assertion.
 
@@ -298,7 +298,7 @@ Thứ tự thiết kế ban đầu: `Patch 1 -> 2 -> 3 -> 4A/4B/4C -> 5 -> 6 -> 
 Các đợt chốt hiện tại có ID/exit criteria tại [bảng closure](audit-implementation/AUDIT-CLOSURE-STATUS-2026-12-01.md):
 
 1. **Đợt 1 — CLOSED_SCOPE:** trạng thái/evidence, scope và movement decision. Không có thay đổi runtime.
-2. **Đợt 2 — IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H/R2I/R2J/R2K):** R2-01 authority/remaining writers-readers; R2-02 lifecycle/publication; R2-03 disposition open correctness/compatibility findings trong các flow đang hỗ trợ. Chỉ sửa gap có evidence, không mở refactor vô hạn.
+2. **Đợt 2 — IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H/R2I/R2J/R2K/R2L):** R2-01 authority/remaining writers-readers; R2-02 lifecycle/publication; R2-03 disposition open correctness/compatibility findings trong các flow đang hỗ trợ. Chỉ sửa gap có evidence, không mở refactor vô hạn.
 3. **Đợt 3 — PENDING_EVIDENCE:** R3-01 latest native/build/package logs và actual architecture; R3-02 device/package/sign-off đúng commit/artifact.
 4. **Đợt 4 — PENDING_EVIDENCE:** R4-01 profiling trước/sau, R4-02 tối ưu theo dữ liệu nếu cần, regression rồi release sign-off.
 
@@ -857,6 +857,18 @@ Local **86/87 Python + 5/5 Node**, source/RootHide gates/24 negatives/exact frag
 [Báo cáo R2K](audit-implementation/PATCH-R2K-gps-manager-read-state.md), baseline HEAD bc418ce cộng pending R2J, giữ nguyên R2J code/tests. Init pin/toggle dùng một map; typed reader/guards/cleanup reuse decoder. Known zero bỏ zero-only refresh trigger; exclusive positive TTL 15s dùng continuous raw clock. Cache/root và state epochs chống stale publication/adoption; hot reads/native metadata ra ngoài own monitor, cold toggle giữ ordering cũ với reentry checkpoint. Không thêm negative TTL hoặc thay source authority/model/jitter/movement/bootstrap/package.
 
 Local **87/88 Python + 5/5 Node**, source/RootHide gates/22 negatives/25 exact bodies/recipes/preservation/diff pass; Keychain Windows baseline failure và combined R2J+K native/Logos/Theos/device/R4 evidence pending. File GPS vẫn ngoài runtime schema, manifest 19/25/statuses/H5S-partial không đổi; cold/legacy outer monitors, missing/concurrent miss I/O, writer acknowledgement/order, live-update/restart/invalidation và sensor tuple vẫn OPEN. Đó là bounded P1 tiếp theo; release NOT_READY và movement decision không đổi.
+
+#### R2L — GPS verified patch / receipt adoption / TargetRegion feedback (2026-12-02)
+
+[Báo cáo R2L](audit-implementation/PATCH-R2L-gps-acknowledged-writers.md), baseline fda8975, serialize same-process frozen GPS patches, preserve unrelated keys, reject corrupt source và read-back trước receipt. Verified overloads giữ void selectors, chỉ adopt manager RAM/cache/notifications khi write acknowledged/current; later attempt supersede receipt kể cả verify fail, không claim rollback. TargetRegion giữ primary receipt và notices nhưng báo secondary GPS failure, dùng configured path chung.
+
+Local **88/89 Python +5/5 Node**, source/RootHide gates/21 negatives/exact fragments/10 compile +14 run recipe captures/preservation/diff pass; Keychain Windows baseline và native/Logos/Theos/device/R4 evidence pending. Source-only/cross-instance live update, invalidation/restart, raw/cross-process writers/durability và sensor tuple còn OPEN. Manifest 19/25/statuses/H5S-partial, model/jitter/movement/bootstrap/package và release NOT_READY không đổi; không ký global source/cache authority.
+
+#### R2M — coherent raw sensor tuple / preparation fallback (2026-12-03)
+
+[Báo cáo R2M](audit-implementation/PATCH-R2M-sensor-state-tuple.md), baseline fda8975 cộng pending R2L. Manager value API copy raw speed/course/mode và generation từ một immutable snapshot; active sensor không trộn các live getters. Nil/OFF hoặc preparation exception trả zero tuple, TLS/finally bảo vệ reentry/selected roots trước runtime operation. Variation accessors và legacy reported pair dùng cùng snapshot monitor; không claim thread-safe cho legacy static trajectory/config hoặc toàn manager.
+
+Local **89/90 Python +5/5 Node**, source/RootHide gates/19 negatives/exact fragments/8 compile +8 run recipes/preservation/diff pass; Keychain Windows baseline failure và native/Logos/Theos/device/R4 evidence pending. Builder/jitter/RNG, transforms/wrappers, GPS writers/readers/TargetRegion, movement/bootstrap/package giữ nguyên. File-only/cross-instance live pin/toggle invalidation/restart contract là P1 tiếp theo; manifest 19/25/statuses/H5S-partial và release NOT_READY không đổi.
 
 ## 6. Tóm tắt lịch sử trước đối soát Đợt 1
 

@@ -5,6 +5,7 @@
 #import "common/PXPinnedCountryLookup.h"
 #import "common/PXIPDisplayLookup.h"
 #import "common/PXTargetRegionSync.h"
+#import "common/PXGPSPreferencesWriter.h"
 #import "common/PXJailbreakCompat.h"
 #import "WeaponXTheme.h"
 #import "FixVersionAppsViewController.h"
@@ -1198,7 +1199,7 @@ static NSDictionary *PXCommitTargetRegionToggle(BOOL enabled) {
 }
 
 static NSString *PXTargetRegionGPSPath(void) {
-    return @"/var/mobile/Library/Preferences/com.weaponx.gpsspoofing.plist";
+    return [PXPreferencesPath() stringByAppendingPathComponent:@"com.weaponx.gpsspoofing.plist"];
 }
 
 - (void)publishTargetRegionChanged {
@@ -1227,25 +1228,33 @@ static NSString *PXTargetRegionGPSPath(void) {
 }
 
 - (NSDictionary *)applyTargetRegionResponse:(NSDictionary *)json {
-    NSString *cc = json[@"countryCode"], *tz = json[@"timezone"];
-    NSNumber *latN = json[@"lat"], *lonN = json[@"lon"];
+    NSString *cc = nil, *tz = nil, *flag = nil, *gpsPlist = nil;
+    NSNumber *latN = nil, *lonN = nil;
     NSError *writeError = nil;
-    if (![self persistPinnedTargetRegionFromResponse:json error:&writeError]) {
-        PXLog(@"[Security] Failed to persist TargetRegion packet: %@", writeError);
-        return @{ @"success": @NO, @"message": @"Could not save TargetRegion settings" };
+    PXGPSWriteReceipt *gpsReceipt = nil;
+    @try {
+        cc = json[@"countryCode"]; tz = json[@"timezone"];
+        latN = json[@"lat"]; lonN = json[@"lon"];
+        if (![self persistPinnedTargetRegionFromResponse:json error:&writeError]) {
+            PXLog(@"[Security] Failed to persist TargetRegion packet: %@", writeError);
+            return @{ @"success": @NO, @"message": @"Could not save TargetRegion settings" };
+        }
+        // These compatibility writes remain separate from the primary security commit.
+        CLLocationCoordinate2D coord = CLLocationCoordinate2DMake(latN.doubleValue, lonN.doubleValue);
+        flag = PXFlagEmojiFromCountryCode(cc);
+        [IPStatusCacheManager savePinnedLocation:coord countryCode:[cc uppercaseString] flagEmoji:flag timestamp:[NSDate date]];
+        gpsPlist = PXTargetRegionGPSPath();
+        gpsReceipt = PXWriteGPSPreferences(gpsPlist,
+            @{@"PinnedLocation": @{@"latitude": @(latN.doubleValue), @"longitude": @(lonN.doubleValue)},
+              @"GPSSpoofingToggleEnabled": @YES}, @[], NULL);
+        [self publishTargetRegionChanged];
+        return @{ @"success": @YES, @"gpsCommitted": @(gpsReceipt != nil),
+            @"message": gpsReceipt ? [NSString stringWithFormat:@"Pinned %@ (%@)", [cc uppercaseString], tz]
+                : @"Region saved; GPS update failed. Try syncing again." };
+    } @finally {
+        cc = nil; tz = nil; flag = nil; gpsPlist = nil; latN = nil; lonN = nil;
+        writeError = nil; gpsReceipt = nil; json = nil;
     }
-    // These compatibility writes remain separate from the primary security commit.
-    CLLocationCoordinate2D coord = CLLocationCoordinate2DMake(latN.doubleValue, lonN.doubleValue);
-    NSString *flag = PXFlagEmojiFromCountryCode(cc);
-    [IPStatusCacheManager savePinnedLocation:coord countryCode:[cc uppercaseString] flagEmoji:flag timestamp:[NSDate date]];
-    NSString *gpsPlist = PXTargetRegionGPSPath();
-    NSMutableDictionary *gpsSettings = [NSMutableDictionary dictionaryWithContentsOfFile:gpsPlist];
-    if (!gpsSettings) gpsSettings = [NSMutableDictionary dictionary];
-    gpsSettings[@"PinnedLocation"] = @{ @"latitude": @(latN.doubleValue), @"longitude": @(lonN.doubleValue) };
-    gpsSettings[@"GPSSpoofingToggleEnabled"] = @YES;
-    [gpsSettings writeToFile:gpsPlist atomically:YES];
-    [self publishTargetRegionChanged];
-    return @{ @"success": @YES, @"message": [NSString stringWithFormat:@"Pinned %@ (%@)", [cc uppercaseString], tz] };
 }
 
 - (void)syncTargetRegionFromIPTapped:(id)sender {

@@ -18,7 +18,16 @@ METHODS = ['- (instancetype)init', ENABLED,
     '- (PXLocationSpoofSnapshot *)currentSpoofSnapshot', '- (PXLocationSpoofSnapshot *)advanceSpoofSnapshotForUpdate',
     RESOLVE, '- (double)getSpoofedLatitude', '- (double)getSpoofedLongitude', DIRECT,
     '- (void)saveSpoofingToggleState:(BOOL)enabled', '- (BOOL)loadSpoofingToggleState',
-    '- (void)enableSpoofingToggle', '- (void)disableSpoofingToggle', '- (BOOL)isSpoofingToggleEnabled', '- (void)loadInitialGPSState']
+    '- (void)enableSpoofingToggle', '- (void)disableSpoofingToggle', '- (BOOL)isSpoofingToggleEnabled', '- (void)loadInitialGPSState',
+    '- (BOOL)commitGPSUpdates:(NSDictionary *)updates removing:(NSArray *)keys kind:(PXGPSCommandKind)kind error:(NSError **)error',
+    '- (void)publishGPSLocationChange:(NSDictionary *)info',
+    '- (BOOL)enableSpoofingWithLatitude:(double)latitude longitude:(double)longitude error:(NSError **)error',
+    '- (BOOL)disableSpoofingWithError:(NSError **)error',
+    '- (BOOL)setSpoofingToggleEnabled:(BOOL)enabled error:(NSError **)error',
+    '- (BOOL)saveSpoofingLocation:(NSDictionary *)location error:(NSError **)error',
+    '- (BOOL)saveSpoofingToggleState:(BOOL)enabled error:(NSError **)error',
+    '- (PXLocationSensorState)currentSensorState', '- (BOOL)positionVariationsEnabled',
+    '- (void)setPositionVariationsEnabled:(BOOL)enabled']
 
 def helpers(s):
     return s[s.index('// GPS remains a separate live preference file'):s.index('// Constants')]
@@ -61,14 +70,11 @@ def source_contracts(source=None):
         assert '_gpsCoordinateKnown' in b and 'pin = nil;' in b
     for sig in ('- (double)getSpoofedLatitude', '- (double)getSpoofedLongitude'):
         assert '[self resolvedSpoofCoordinate]' in method(s, sig) and '== 0.0' not in method(s, sig)
-    for sig in METHODS[2:4] + ['- (void)disableSpoofingToggle']:
-        assert '_gpsStateEpoch++;' in method(s, sig)
-    assert 'uint64_t epoch = ++_gpsStateEpoch;' in method(s, '- (void)enableSpoofingToggle')
-    assert 'if (epoch != _gpsStateEpoch) return;' in method(s, '- (void)enableSpoofingToggle')
-    for sig in METHODS[2:4]:
-        b = method(s, sig)
-        assert '_pinnedLocationCacheEpoch++;' in b and '@finally { retiredPin = nil; }' in b
-    assert 'double cacheTime = PXGPSCacheNow();' in method(s, METHODS[2])
+    command = method(s, METHODS[20])
+    assert command.index('PXWriteGPSPreferences(path, updates, keys, error)') < command.index('@synchronized(self)')
+    assert 'PXGPSWriteReceiptIsCurrent(receipt)' in command
+    assert '_gpsStateEpoch++; _pinnedLocationCacheEpoch++;' in command
+    assert 'retiredPin = nil; retiredSnapshot = nil;' in command and 'double now = PXGPSCacheNow();' in command
     assert 'originalLocation = nil; snapshot = nil; spoofedLocation = nil; timestamp = nil;' in method(s, MODIFY)
     assert '@synchronized(self) { return _spoofingToggleState; }' in method(s, '- (BOOL)isSpoofingToggleEnabled')
     initial = method(s, '- (void)loadInitialGPSState')
@@ -105,7 +111,7 @@ def native_tests():
             for mode, flag in [('plain-arc', '-fno-objc-arc-exceptions'), ('arc-eh', '-fobjc-arc-exceptions')]:
                 binary = folder / (scheme + '-' + mode)
                 print('GPS manager native matrix:', scheme, mode, flush=True)
-                sources = ['common/PXRuntimeSourceStore.m', 'common/PXRuntimePublisher.m', 'common/PXLocationProjection.m', 'tests/PXGPSManagerReadStateTests.m']
+                sources = ['common/PXRuntimeSourceStore.m', 'common/PXRuntimePublisher.m', 'common/PXLocationProjection.m', 'common/PXGPSPreferencesWriter.m', 'tests/PXGPSManagerReadStateTests.m']
                 subprocess.run(['xcrun', 'clang', '-O0', '-fobjc-arc', '-fblocks', '-fexceptions', '-fobjc-exceptions', flag,
                     '-Wall', '-Wextra', '-Werror=implicit-function-declaration', '-I', str(ROOT / 'common'), '-I', str(folder),
                     *defines, *[str(ROOT / p) for p in sources], '-framework', 'Foundation', '-framework', 'CoreFoundation',

@@ -2,6 +2,7 @@
 #import <CoreFoundation/CoreFoundation.h>
 #import <CoreLocation/CoreLocation.h>
 #import <dispatch/dispatch.h>
+#import "PXGPSPreferencesWriter.h"
 #include <stdio.h>
 
 static NSUInteger gChecks, gFailures, gReplies, gFences, gNotices;
@@ -184,6 +185,17 @@ static void PXRTestInFlightAndFailure(void) {
     CHECK(controller.targetRegionFollowsIPToggleSwitch.isOn && gEnabled && gNotices == 0, "failed toggle restores worker-read previous state on main"); gFailToggle = NO;
 }
 
+static void PXRTestGPSPartialFeedback(void) {
+    PXRReset(); PXRController *controller = [PXRController new];
+    [@"broken GPS plist" writeToFile:gGPSPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    [controller syncTargetRegionFromIPTapped:nil]; PXRReply(gSessions.lastObject, PXRResponse(), nil); PXRFlush(controller.targetRegionSync);
+    CHECK(gEnabled && controller.targetRegionFollowsIPToggleSwitch.isOn && gEffects.count == 1 && gNotices == 3 &&
+        [controller.toast hasPrefix:@"Region saved; GPS update failed"],
+        "GPS failure preserves acknowledged primary commit and notices but does not report a fully pinned result");
+    CHECK([[NSString stringWithContentsOfFile:gGPSPath encoding:NSUTF8StringEncoding error:NULL] isEqual:@"broken GPS plist"],
+        "TargetRegion does not overwrite malformed GPS data to fabricate success");
+    controller = nil;
+}
 static void PXRTestQueuedSupersession(void) {
     PXRReset(); PXRController *controller = [PXRController new]; controller.targetRegionSync = [PXTargetRegionSync new];
     dispatch_semaphore_t entered = dispatch_semaphore_create(0), proceed = dispatch_semaphore_create(0);
@@ -237,7 +249,7 @@ int main(void) {
         NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
         [NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];
         gGPSPath = [directory stringByAppendingPathComponent:@"gps.plist"];
-        PXRTestRequestsAndEffects(); PXRTestInFlightAndFailure(); PXRTestQueuedSupersession(); PXRTestParsingLifetimeAndDurability();
+        PXRTestRequestsAndEffects(); PXRTestInFlightAndFailure(); PXRTestGPSPartialFeedback(); PXRTestQueuedSupersession(); PXRTestParsingLifetimeAndDurability();
         [NSFileManager.defaultManager removeItemAtPath:directory error:NULL];
         fprintf(stderr, "TargetRegion lifecycle: %lu/%lu checks passed\n", (unsigned long)(gChecks - gFailures), (unsigned long)gChecks);
         return gFailures ? 1 : 0;

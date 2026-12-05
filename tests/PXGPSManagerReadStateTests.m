@@ -3,6 +3,7 @@
 #import <dispatch/dispatch.h>
 #import "LocationSpoofingManager.h"
 #import "PXRuntimeSourceStore.h"
+#import "PXGPSPreferencesWriter.h"
 #include <time.h>
 #include <math.h>
 #include <errno.h>
@@ -57,6 +58,7 @@ static void PXFixtureLog(NSString *format, ...) { @try { if (gLogThrows) @throw 
 - (BOOL)fixtureEnabled;
 @end
 @implementation LocationSpoofingManager
+@synthesize positionVariationsEnabled = _positionVariationsEnabled;
 #include "PXGPSBodies.inc"
 - (NSString *)spoofingPlistPath { if (gPathThrows) @throw gExpected; return gPath; }
 - (void)loadScopedApps { /* Actual legacy scope-loader remains outside this cohort. */ }
@@ -68,6 +70,11 @@ static void PXFixtureLog(NSString *format, ...) { @try { if (gLogThrows) @throw 
     }
 }
 - (BOOL)fixtureEnabled { @synchronized(self) { return _spoofingEnabled; } }
+- (void)fixtureReported:(double)speed course:(double)course mode:(TransportationMode)mode {
+    @synchronized(self) {
+        _lastReportedSpeed = speed; _lastReportedCourse = course; _transportationMode = mode;
+    }
+}
 @end
 static void Write(id value) {
     @try {
@@ -152,9 +159,52 @@ static void ZeroAndSnapshotTests(void) {
     [gManager enableSpoofingToggle]; CHECK([gManager isSpoofingEnabled], "cold compatibility toggle command can reuse the pinned location");
     [gManager disableSpoofing]; CHECK(![gManager isSpoofingEnabled] && ![gManager directReadPinnedLocationFromFile], "disable removes pin and clears positive cache while retaining toggle policy");
 }
+static void SensorTupleTests(void) {
+    Reset(); [gManager enableSpoofingWithLatitude:1 longitude:2];
+    gManager.positionVariationsEnabled = NO;
+    [gManager fixtureReported:-2 course:-37 mode:TransportationModeWalking];
+    PXLocationSensorState raw = [gManager currentSensorState];
+    PXLocationSpoofSnapshot *projected = [gManager currentSpoofSnapshot];
+    CHECK(raw.active && raw.speed == -2 && raw.course == -37 && raw.transportationMode == TransportationModeWalking && raw.generation == projected.generation,
+        "sensor tuple preserves raw scalar semantics and one immutable generation");
+    CHECK(projected.speed == 0 && projected.heading == 323 && !gRandoms,
+        "sensor tuple does not change CLLocation normalization or disabled jitter draw count");
+    unsigned reads = gReads, clocks = gClocks;
+    for (NSUInteger i = 0; i < 100; i++) {
+        PXLocationSensorState cached = [gManager currentSensorState];
+        CHECK(cached.generation == raw.generation && cached.speed == raw.speed && cached.course == raw.course,
+            "warm sensor tuple reuses the admitted generation");
+    }
+    CHECK(gReads == reads && gClocks == clocks && !gRandoms,
+        "warm tuple adds no file clock or random work");
+    [gManager fixtureReported:NAN course:INFINITY mode:TransportationModeDriving];
+    PXLocationSensorState invalid = [gManager currentSensorState];
+    CHECK(invalid.active && isnan(invalid.speed) && isinf(invalid.course) && invalid.transportationMode == TransportationModeDriving,
+        "raw nonfinite legacy sensor inputs retain their previous contract");
+    [gManager fixtureReported:1 course:3 mode:TransportationModeWalking];
+    dispatch_apply(800, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^(size_t index) {
+        if ((index % 3) == 0) {
+            double value = (double)(index + 1);
+            [gManager fixtureReported:value course:value * 3 mode:(TransportationMode)((index + 1) % 3)];
+        } else {
+            PXLocationSensorState tuple = [gManager currentSensorState];
+            CHECK(tuple.active && tuple.generation > 0 && tuple.course == tuple.speed * 3 &&
+                tuple.transportationMode == (TransportationMode)((NSUInteger)tuple.speed % 3),
+                "concurrent tuple readers never combine fields from different admitted models");
+        }
+    });
+    [gManager disableSpoofingToggle]; PXLocationSensorState off = [gManager currentSensorState];
+    CHECK(!off.active && !off.speed && !off.course && !off.generation && off.transportationMode == TransportationModeStationary,
+        "off manager returns the complete zero sensor tuple");
+}
 static void NewPin(void) { [gManager enableSpoofingWithLatitude:44 longitude:55]; }
 static void ToggleOff(void) { [gManager disableSpoofingToggle]; }
 static void RemovePin(void) { [gManager disableSpoofing]; }
+static void ReentrantCommand(void) {
+    NSError *error = nil;
+    CHECK(![gManager setSpoofingToggleEnabled:NO error:&error] && error != nil,
+        "reentrant cold command fails explicitly without poisoning its active owner");
+}
 static void RecursiveRead(void) {
     CHECK(![gManager directReadPinnedLocationFromFile] && ![gManager loadSpoofingLocation].count && ![gManager loadSpoofingToggleState], "source reentry declines all three preference projections without recursion");
 }
@@ -172,9 +222,9 @@ static void EpochTests(void) {
     CHECK([gManager directReadPinnedLocationFromFile] != nil, "warm invalidation fixture seeded");
     gClockAction = NewPin;
     CHECK(![gManager directReadPinnedLocationFromFile] && [gManager getSpoofedLatitude] == 44, "warm hit rechecks epoch after its clock checkpoint");
-    Reset(); Write(Packet(@1, @2)); [gManager fixtureCold:NO]; gReadAction = ToggleOff;
+    Reset(); Write(Packet(@1, @2)); [gManager fixtureCold:NO]; gClockAction = ReentrantCommand;
     [gManager enableSpoofingToggle];
-    CHECK(![gManager isSpoofingToggleEnabled] && ![gManager loadSpoofingToggleState], "reentrant newer cold toggle prevents the older enable command from saving its stale intent");
+    CHECK([gManager isSpoofingToggleEnabled] && [gManager loadSpoofingToggleState], "rejected nested cold command leaves the acknowledged owner toggle intact");
     Reset(); Write(Packet(@1, @2)); [gManager fixtureCold:YES]; gReadAction = RecursiveRead;
     CHECK([gManager directReadPinnedLocationFromFile] != nil && gReads == 1, "outer preference read survives guarded provider reentry");
 }
@@ -246,12 +296,46 @@ static void ConcurrencyAndLifetimeTests(void) {
     }
     CHECK(!weakOriginal, "metadata exception releases the modifier input under both ARC modes");
 }
+static void SupersedeCommand(void) {
+    CHECK(PXWriteGPSPreferences(gPath, @{@"PinnedLocation": @{@"latitude": @70, @"longitude": @80}, @"GPSSpoofingToggleEnabled": @YES}, @[], NULL) != nil,
+        "newer enrolled source-only write is acknowledged at the adoption checkpoint");
+}
+static void VerifiedCommandTests(void) {
+    Reset(); __block NSUInteger notices = 0;
+    id observer = [[NSNotificationCenter defaultCenter] addObserverForName:@"com.weaponx.locationSpoofingChanged" object:nil queue:nil usingBlock:^(NSNotification *note) {
+        @try { notices++; } @finally { note = nil; }
+    }];
+    NSError *error = nil;
+    Write(@[@1]); NSData *before = [NSData dataWithContentsOfFile:gPath];
+    CHECK(![gManager enableSpoofingWithLatitude:10 longitude:20 error:&error] && error && ![gManager fixtureEnabled] && ![gManager isSpoofingToggleEnabled] && notices == 0,
+        "unverified enable preserves prior RAM/toggle and suppresses notifications");
+    CHECK([[NSData dataWithContentsOfFile:gPath] isEqual:before], "malformed source failure never silently repairs the existing file");
+    Write(@{@"unrelated": @7}); error = nil;
+    CHECK([gManager enableSpoofingWithLatitude:10 longitude:20 error:&error] && !error && [gManager isSpoofingEnabled] && notices == 1,
+        "acknowledged pin/toggle command applies RAM and notifies once");
+    NSDictionary *disk = PXReadRuntimeSourceDictionary(gPath, NULL);
+    CHECK([disk[@"unrelated"] isEqual:@7] && [disk[@"GPSSpoofingToggleEnabled"] boolValue] && [disk[@"PinnedLocation"][@"latitude"] doubleValue] == 10,
+        "verified manager command commits pin and toggle in one patch while preserving unknown keys");
+    Write(@[@1]); error = nil;
+    CHECK(![gManager disableSpoofingWithError:&error] && error && [gManager isSpoofingEnabled] && notices == 1,
+        "failed remove does not pretend the active RAM pin was disabled or emit success");
+    [[NSNotificationCenter defaultCenter] removeObserver:observer]; observer = nil;
+    Reset(); Write(@{}); gClockAction = SupersedeCommand; error = nil;
+    CHECK(![gManager enableSpoofingWithLatitude:10 longitude:20 error:&error] && [error.userInfo[@"gpsVerified"] boolValue] && ![gManager fixtureEnabled],
+        "older acknowledged command declines RAM adoption after a newer GPS attempt without claiming rollback");
+    Reset(); observer = [[NSNotificationCenter defaultCenter] addObserverForName:@"com.weaponx.locationSpoofingChanged" object:nil queue:nil usingBlock:^(NSNotification *note) {
+        @try { @throw gExpected; } @finally { note = nil; }
+    }];
+    CHECK([gManager enableSpoofingWithLatitude:10 longitude:20 error:NULL] && [gManager isSpoofingEnabled],
+        "observer exception cannot negate acknowledged source and RAM adoption");
+    [[NSNotificationCenter defaultCenter] removeObserver:observer]; observer = nil;
+}
 int main(void) {
     @autoreleasepool {
         gRoot = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
         [[NSFileManager defaultManager] createDirectoryAtPath:gRoot withIntermediateDirectories:YES attributes:nil error:NULL];
         gPath = [gRoot stringByAppendingPathComponent:@"gps.plist"];
-        TypedAndClockTests(); InitialMapTests(); ZeroAndSnapshotTests(); EpochTests(); MonitorAndMetadataTests(); ConcurrencyAndLifetimeTests();
+        TypedAndClockTests(); InitialMapTests(); ZeroAndSnapshotTests(); SensorTupleTests(); EpochTests(); MonitorAndMetadataTests(); ConcurrencyAndLifetimeTests(); VerifiedCommandTests();
         [[NSFileManager defaultManager] removeItemAtPath:gRoot error:NULL];
         gManager = nil; gRoot = nil; gPath = nil; gExpected = nil;
         printf("GPS manager read state: %u/%u checks passed\n", atomic_load(&gChecks) - atomic_load(&gFailures), atomic_load(&gChecks));

@@ -8,6 +8,16 @@ typedef NS_ENUM(NSInteger, TransportationMode) {
     TransportationModeDriving = 2
 };
 
+// One admitted sensor tuple. Raw reported values retain the existing sensor
+// contract; unlike CLLocation projection they are not normalized here.
+typedef struct {
+    BOOL active;
+    double speed;
+    double course;
+    TransportationMode transportationMode;
+    NSUInteger generation;
+} PXLocationSensorState;
+
 // Immutable value shared by every Location surface in one logical update.
 // A snapshot is deliberately attached to the original CoreLocation objects so
 // callbacks retain their queue, identity, metadata and collection shape.
@@ -61,6 +71,14 @@ FOUNDATION_EXPORT BOOL PXLocationProjectedCircularContains(CLRegion *region,
 - (void)enableSpoofingWithLatitude:(double)latitude longitude:(double)longitude;
 - (void)disableSpoofing;
 
+// Cold verified commands: failure suppresses RAM adoption/notification. A failure
+// after a verified write can mean superseded adoption, not a disk rollback.
+- (BOOL)enableSpoofingWithLatitude:(double)latitude longitude:(double)longitude error:(NSError **)error;
+- (BOOL)disableSpoofingWithError:(NSError **)error;
+- (BOOL)setSpoofingToggleEnabled:(BOOL)enabled error:(NSError **)error;
+- (BOOL)saveSpoofingLocation:(NSDictionary *)location error:(NSError **)error;
+- (BOOL)saveSpoofingToggleState:(BOOL)enabled error:(NSError **)error;
+
 // Toggle state controls
 - (BOOL)isSpoofingToggleEnabled;
 - (void)enableSpoofingToggle;
@@ -74,6 +92,8 @@ FOUNDATION_EXPORT BOOL PXLocationProjectedCircularContains(CLRegion *region,
 // GPS data modification
 - (CLLocation *)modifySpoofedLocation:(CLLocation *)originalLocation;
 - (PXLocationSpoofSnapshot *)currentSpoofSnapshot;
+// No scope decision: callers still apply the active GPS process policy.
+- (PXLocationSensorState)currentSensorState;
 - (PXLocationSpoofSnapshot *)advanceSpoofSnapshotForUpdate;
 - (double)getSpoofedLatitude;
 - (double)getSpoofedLongitude;
