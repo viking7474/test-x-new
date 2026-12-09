@@ -154,7 +154,7 @@ static void PXRTestRequestsAndEffects(void) {
     PXRReply(current, PXRResponse(), nil); PXRFlush(controller.targetRegionSync);
     NSDictionary *gps = [NSDictionary dictionaryWithContentsOfFile:gGPSPath];
     CHECK(gEnabled && controller.targetRegionFollowsIPToggleSwitch.isOn && gEffects.count == 1 && gCacheWrites == 1 && gNotices == 3 &&
-        [gps[@"GPSSpoofingToggleEnabled"] boolValue] && [controller.toast hasPrefix:@"Pinned VN"], "exact sync adapter commits before compatibility effects and main feedback");
+        [gps[@"GPSSpoofingToggleEnabled"] boolValue] && [controller.toast hasPrefix:@"Pinned VN"] && [controller.toast containsString:@"Reopen target apps to apply GPS."], "exact sync adapter commits before compatibility effects and main feedback");
     PXRReply(current, PXRResponse(), nil); PXRFlush(controller.targetRegionSync);
     CHECK(current.finishes == 1 && gEffects.count == 1 && gCacheWrites == 1, "duplicate sync completion has no repeated effects");
     PXRReset(); [controller syncTargetRegionFromIPTapped:nil]; old = gSessions.lastObject;

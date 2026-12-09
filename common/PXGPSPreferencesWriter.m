@@ -8,6 +8,7 @@
 
 static __thread BOOL gPXGPSWriting;
 static atomic_uint_fast64_t gPXGPSWriteVersion;
+static atomic_uint_fast64_t gPXGPSReadEpoch;
 static const NSUInteger kPXGPSWriterLimit = 64 * 1024 * 1024;
 
 @interface PXGPSWriteReceipt ()
@@ -55,6 +56,14 @@ BOOL PXGPSWriteReceiptIsCurrent(PXGPSWriteReceipt *receipt) {
     } @finally { receipt = nil; }
 }
 
+uint64_t PXGPSPreferencesReadEpoch(void) {
+    return atomic_load_explicit(&gPXGPSReadEpoch, memory_order_acquire);
+}
+
+BOOL PXGPSPreferencesReadEpochIsCurrent(uint64_t epoch) {
+    return !(epoch & 1) && epoch == PXGPSPreferencesReadEpoch();
+}
+
 PXGPSWriteReceipt *PXWriteGPSPreferences(NSString *path, NSDictionary *updates, NSArray<NSString *> *removeKeys, NSError **error) {
     if (error) *error = nil;
     if (gPXGPSWriting) {
@@ -64,6 +73,7 @@ PXGPSWriteReceipt *PXWriteGPSPreferences(NSString *path, NSDictionary *updates, 
     gPXGPSWriting = YES;
     NSLock *lock = nil;
     BOOL locked = NO;
+    BOOL readEpochOpen = NO;
     uint64_t version = 0;
     NSString *ownedPath = nil, *key = nil;
     NSData *requestData = nil, *data = nil;
@@ -111,6 +121,8 @@ PXGPSWriteReceipt *PXWriteGPSPreferences(NSString *path, NSDictionary *updates, 
         lock = PXGPSWriterLock();
         if (!lock) { if (error) *error = PXGPSWriterError(3, @"GPS writer unavailable"); return nil; }
         [lock lock]; locked = YES;
+        atomic_fetch_add_explicit(&gPXGPSReadEpoch, 1, memory_order_acq_rel);
+        readEpochOpen = YES;
         // Invalidate older adoption receipts even if this attempt becomes
         // unverified after rename. A failed read-back is never a rollback proof.
         version = atomic_load_explicit(&gPXGPSWriteVersion, memory_order_relaxed) + 1;
@@ -138,6 +150,7 @@ PXGPSWriteReceipt *PXWriteGPSPreferences(NSString *path, NSDictionary *updates, 
     } @catch (__unused NSException *exception) {
         if (error) *error = PXGPSWriterError(4, @"GPS write failed"); return nil;
     } @finally {
+        if (readEpochOpen) atomic_fetch_add_explicit(&gPXGPSReadEpoch, 1, memory_order_release);
         if (locked) [lock unlock];
         lock = nil; ownedPath = nil; key = nil; requestData = nil; data = nil;
         request = nil; frozen = nil; old = nil; candidate = nil; verified = nil;

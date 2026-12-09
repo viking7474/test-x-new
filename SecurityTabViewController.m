@@ -1249,7 +1249,8 @@ static NSString *PXTargetRegionGPSPath(void) {
               @"GPSSpoofingToggleEnabled": @YES}, @[], NULL);
         [self publishTargetRegionChanged];
         return @{ @"success": @YES, @"gpsCommitted": @(gpsReceipt != nil),
-            @"message": gpsReceipt ? [NSString stringWithFormat:@"Pinned %@ (%@)", [cc uppercaseString], tz]
+            @"gpsRequiresAppReopen": @(gpsReceipt != nil),
+            @"message": gpsReceipt ? [NSString stringWithFormat:@"Pinned %@ (%@). Reopen target apps to apply GPS.", [cc uppercaseString], tz]
                 : @"Region saved; GPS update failed. Try syncing again." };
     } @finally {
         cc = nil; tz = nil; flag = nil; gpsPlist = nil; latN = nil; lonN = nil;

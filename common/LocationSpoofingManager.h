@@ -79,6 +79,12 @@ FOUNDATION_EXPORT BOOL PXLocationProjectedCircularContains(CLRegion *region,
 - (BOOL)saveSpoofingLocation:(NSDictionary *)location error:(NSError **)error;
 - (BOOL)saveSpoofingToggleState:(BOOL)enabled error:(NSError **)error;
 
+// Explicit synchronous disk reload for a cold/control path. No notification or
+// source write. File-only saves do not automatically update existing managers;
+// another process needs an explicit reload there or a close/reopen of that app.
+// Failure preserves RAM/cache; a newer observed command/write rejects adoption.
+- (BOOL)reloadSpoofingStateWithError:(NSError **)error;
+
 // Toggle state controls
 - (BOOL)isSpoofingToggleEnabled;
 - (void)enableSpoofingToggle;

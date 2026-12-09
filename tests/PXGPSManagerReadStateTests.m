@@ -15,6 +15,7 @@
 static atomic_uint gChecks, gFailures, gReads, gClocks, gRandoms;
 static double gNow = 100;
 static BOOL gClockFails, gReadThrows, gLogThrows, gPathThrows;
+static BOOL gSourceBusy;
 static NSString *gRoot, *gPath;
 static NSException *gExpected;
 static __weak NSDictionary *gObservedSettings;
@@ -23,6 +24,10 @@ static __thread void (*gClockAction)(void);
 static __thread BOOL gBlockRead;
 static dispatch_semaphore_t gEntered, gProceed;
 static LocationSpoofingManager *gManager;
+static uint64_t PXFixtureReadEpoch(void) {
+    uint64_t epoch = PXGPSPreferencesReadEpoch();
+    return gSourceBusy ? (epoch | 1) : epoch;
+}
 #define CHECK(v, label) do { atomic_fetch_add(&gChecks, 1); if (!(v)) { atomic_fetch_add(&gFailures, 1); fprintf(stderr, "FAIL: %s\n", label); } } while (0)
 static int PXFixtureClock(clockid_t clock, struct timespec *value) {
     (void)clock; atomic_fetch_add(&gClocks, 1); errno = EIO;
@@ -89,6 +94,7 @@ static NSDictionary *Packet(id latitude, id longitude) {
 static void Reset(void) {
     CHECK(!gPXGPSReadingPreferences && !gPXGPSConvertingPin, "preference and scalar admission guards are reusable");
     gClockFails = gReadThrows = gLogThrows = gPathThrows = NO; gReadAction = gClockAction = NULL;
+    gSourceBusy = NO;
     gNow = 100; gReads = gClocks = gRandoms = 0; gObservedSettings = nil;
     gExpected = [NSException exceptionWithName:@"GPSFixture" reason:nil userInfo:nil];
     Write(@{});
@@ -330,12 +336,105 @@ static void VerifiedCommandTests(void) {
         "observer exception cannot negate acknowledged source and RAM adoption");
     [[NSNotificationCenter defaultCenter] removeObserver:observer]; observer = nil;
 }
+static void RecursiveReload(void) {
+    NSError *error = nil;
+    CHECK(![gManager reloadSpoofingStateWithError:&error] && error,
+        "nested reload declines before a second read without poisoning the owner");
+}
+static void NewFileOnlyPin(void) {
+    CHECK(([gManager saveSpoofingLocation:@{@"latitude": @70, @"longitude": @80} error:NULL]),
+        "newer source-only pin is acknowledged during the read checkpoint");
+}
+static void ReloadTests(void) {
+    Reset(); [gManager enableSpoofingWithLatitude:10 longitude:20];
+    LocationSpoofingManager *other = [[LocationSpoofingManager alloc] init];
+    CHECK(PXWriteGPSPreferences(gPath, @{@"PinnedLocation": @{@"latitude": @0, @"longitude": @0},
+        @"GPSSpoofingToggleEnabled": @NO}, @[], NULL) != nil, "file-only combined update acknowledged");
+    CHECK([gManager getSpoofedLatitude] == 10 && [other getSpoofedLatitude] == 10 &&
+        [gManager isSpoofingToggleEnabled] && [other isSpoofingToggleEnabled],
+        "file-only writes preserve the explicit reload or app-reopen contract for existing managers");
+    __block NSUInteger notices = 0;
+    id observer = [[NSNotificationCenter defaultCenter] addObserverForName:@"com.weaponx.locationSpoofingChanged" object:nil queue:nil
+        usingBlock:^(__unused NSNotification *note) { notices++; }];
+    gReads = gClocks = 0; NSError *error = nil;
+    CHECK([gManager reloadSpoofingStateWithError:&error] && !error && gReads == 1 && gClocks == 1,
+        "explicit reload admits pin and toggle with one uncached disk map and one clock checkpoint");
+    CHECK(![gManager isSpoofingEnabled] && ![gManager isSpoofingToggleEnabled] && [gManager getSpoofedLatitude] == 0 &&
+        [other getSpoofedLatitude] == 10 && !notices,
+        "reload applies valid zero and OFF together without notifying or mutating another instance");
+    CHECK([other reloadSpoofingStateWithError:NULL] && ![other isSpoofingEnabled] && [other getSpoofedLatitude] == 0,
+        "each existing manager can explicitly refresh independently");
+    LocationSpoofingManager *reopened = [[LocationSpoofingManager alloc] init];
+    CHECK(![reopened isSpoofingToggleEnabled] && [reopened getSpoofedLatitude] == 0,
+        "a newly initialized manager observes the persisted reopen state");
+    [[NSNotificationCenter defaultCenter] removeObserver:observer]; observer = nil; other = nil; reopened = nil;
+    Write(Packet(@5, @6)); CHECK([gManager reloadSpoofingStateWithError:NULL], "explicit reload can enable a newly persisted pin");
+    PXLocationSpoofSnapshot *snapshot = [gManager currentSpoofSnapshot]; unsigned randoms = gRandoms;
+    CHECK([gManager reloadSpoofingStateWithError:NULL] && [gManager currentSpoofSnapshot] == snapshot && gRandoms == randoms,
+        "unchanged reload preserves snapshot identity generation and jitter draws");
+    Write(Packet(@7, @8)); CHECK([gManager reloadSpoofingStateWithError:NULL], "changed pin map reload succeeds");
+    PXLocationSpoofSnapshot *changed = [gManager currentSpoofSnapshot];
+    CHECK(changed != snapshot && changed.generation == snapshot.generation + 1,
+        "changed reload invalidates the current model without resetting generation history");
+    snapshot = nil;
+    NSArray *malformed = @[@[@1], @{@"PinnedLocation": @[]}, @{@"GPSSpoofingToggleEnabled": @[]}];
+    for (id bad in malformed) {
+        Write(bad); NSData *bytes = [NSData dataWithContentsOfFile:gPath]; error = nil;
+        CHECK(![gManager reloadSpoofingStateWithError:&error] && error &&
+            [gManager isSpoofingEnabled] && [gManager getSpoofedLatitude] == 7 && [gManager currentSpoofSnapshot] == changed &&
+            [[NSData dataWithContentsOfFile:gPath] isEqual:bytes],
+            "bad source reload preserves acknowledged RAM cache model and source bytes with an error");
+    }
+    Write(Packet(@9, @10)); gReadAction = ProbeMonitor;
+    CHECK([gManager reloadSpoofingStateWithError:NULL], "reload source work occurs outside its manager monitor");
+    gReadAction = RecursiveReload;
+    CHECK([gManager reloadSpoofingStateWithError:NULL] && !gPXGPSReadingPreferences,
+        "outer reload remains reusable after provider reentry");
+    gClockAction = RecursiveReload;
+    CHECK([gManager setSpoofingToggleEnabled:YES error:NULL] && [gManager isSpoofingEnabled],
+        "reload reentry from command preparation declines without poisoning the command");
+    gSourceBusy = YES; gReads = 0; error = nil;
+    CHECK(![gManager reloadSpoofingStateWithError:&error] && error && !gReads && [gManager getSpoofedLatitude] == 9,
+        "observed busy writer rejects reload before file I/O and preserves state"); gSourceBusy = NO;
+    Write(Packet(@11, @12)); gReadAction = NewPin; error = nil;
+    CHECK(![gManager reloadSpoofingStateWithError:&error] && error && [gManager getSpoofedLatitude] == 44,
+        "reload cannot overwrite a newer explicit command admitted during its read");
+    gReadAction = NewFileOnlyPin; error = nil;
+    CHECK(![gManager reloadSpoofingStateWithError:&error] && error && [gManager getSpoofedLatitude] == 44,
+        "read epoch rejects a newer source-only write even when manager epochs did not change");
+    CHECK([gManager reloadSpoofingStateWithError:NULL] && [gManager getSpoofedLatitude] == 70,
+        "a caller may retry a superseded reload without replaying any source write");
+    CHECK(PXWriteGPSPreferences(gPath, @{}, @[@"PinnedLocation"], NULL) != nil &&
+        [gManager setSpoofingToggleEnabled:YES error:NULL] && ![gManager isSpoofingEnabled] && [gManager getSpoofedLatitude] == 0,
+        "toggle-on after file-only pin removal clears the stale known coordinate instead of exposing the old pin");
+    Write(Packet(@70, @80)); CHECK([gManager reloadSpoofingStateWithError:NULL], "reload restores the next acknowledged read fixture");
+    for (NSUInteger fault = 0; fault < 2; fault++) {
+        gObservedSettings = nil; // Observe only this inner pool, not earlier autoreleased maps.
+        gPathThrows = fault == 0; gReadThrows = fault == 1;
+        @autoreleasepool {
+            NSError *failure = nil;
+            CHECK(![gManager reloadSpoofingStateWithError:&failure] && failure, "path and decoder exceptions report reload failure");
+            failure = nil;
+        }
+        CHECK(!gObservedSettings && !gPXGPSReadingPreferences && [gManager getSpoofedLatitude] == 70,
+            "reload exception releases selected decoded roots and its guard without dropping prior state");
+        gPathThrows = gReadThrows = NO;
+    }
+    gClockFails = YES;
+    CHECK([gManager reloadSpoofingStateWithError:NULL] && [gManager getSpoofedLatitude] == 70,
+        "clock failure does not prevent an explicit valid disk reload"); gClockFails = NO;
+    [[NSFileManager defaultManager] removeItemAtPath:gPath error:NULL];
+    CHECK([gManager reloadSpoofingStateWithError:NULL] && ![gManager isSpoofingEnabled] &&
+        ![gManager isSpoofingToggleEnabled] && ![gManager currentSpoofSnapshot],
+        "absent file is an accepted empty map that clears active state without repairing disk");
+    changed = nil; error = nil;
+}
 int main(void) {
     @autoreleasepool {
         gRoot = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
         [[NSFileManager defaultManager] createDirectoryAtPath:gRoot withIntermediateDirectories:YES attributes:nil error:NULL];
         gPath = [gRoot stringByAppendingPathComponent:@"gps.plist"];
-        TypedAndClockTests(); InitialMapTests(); ZeroAndSnapshotTests(); SensorTupleTests(); EpochTests(); MonitorAndMetadataTests(); ConcurrencyAndLifetimeTests(); VerifiedCommandTests();
+        TypedAndClockTests(); InitialMapTests(); ZeroAndSnapshotTests(); SensorTupleTests(); EpochTests(); MonitorAndMetadataTests(); ConcurrencyAndLifetimeTests(); VerifiedCommandTests(); ReloadTests();
         [[NSFileManager defaultManager] removeItemAtPath:gRoot error:NULL];
         gManager = nil; gRoot = nil; gPath = nil; gExpected = nil;
         printf("GPS manager read state: %u/%u checks passed\n", atomic_load(&gChecks) - atomic_load(&gFailures), atomic_load(&gChecks));

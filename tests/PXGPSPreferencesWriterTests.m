@@ -112,12 +112,36 @@ static void ConcurrencyTests(void) {
     CHECK(!atomic_load(&failures) && value[@"PinnedLocation"] && [value[@"GPSSpoofingToggleEnabled"] boolValue] && [value[@"unrelated"] isEqual:@"preserve"],
         "same-process concurrent pin and toggle patches preserve both fields and unrelated source values");
 }
+static uint64_t gBeforeReadEpoch;
+static void CheckReadEpochBusy(void) {
+    uint64_t current = PXGPSPreferencesReadEpoch();
+    CHECK((current & 1) && !PXGPSPreferencesReadEpochIsCurrent(current) && !PXGPSPreferencesReadEpochIsCurrent(gBeforeReadEpoch),
+        "in-flight writer exposes an odd epoch and invalidates previous read checkpoints without a reader lock");
+}
+static void ReadEpochTests(void) {
+    Reset(); gBeforeReadEpoch = PXGPSPreferencesReadEpoch();
+    CHECK(PXGPSPreferencesReadEpochIsCurrent(gBeforeReadEpoch), "idle read epoch is even and current");
+    CHECK(!PXWriteGPSPreferences(gPath, @{@"unsupported": @1}, @[], NULL) && PXGPSPreferencesReadEpochIsCurrent(gBeforeReadEpoch),
+        "invalid request before writer admission does not invalidate a disk reader");
+    gAction = CheckReadEpochBusy;
+    CHECK(PXWriteGPSPreferences(gPath, @{@"PinnedLocation": Pin(10)}, @[], NULL) != nil,
+        "read checkpoint probing does not interfere with an acknowledged writer");
+    CHECK(!PXGPSPreferencesReadEpochIsCurrent(gBeforeReadEpoch) && PXGPSPreferencesReadEpochIsCurrent(PXGPSPreferencesReadEpoch()),
+        "completed writer invalidates the old checkpoint and leaves a reusable even epoch");
+    for (NSUInteger fault = 1; fault <= 2; fault++) {
+        Reset(); gBeforeReadEpoch = PXGPSPreferencesReadEpoch(); gFault = fault; gAction = CheckReadEpochBusy;
+        CHECK(!PXWriteGPSPreferences(gPath, @{@"PinnedLocation": Pin(30)}, @[], NULL), "failed writer remains unacknowledged");
+        CHECK(!PXGPSPreferencesReadEpochIsCurrent(gBeforeReadEpoch) && PXGPSPreferencesReadEpochIsCurrent(PXGPSPreferencesReadEpoch()),
+            "read and verification failures also close the read epoch and invalidate in-flight readers");
+    }
+    gFault = 0;
+}
 int main(void) {
     @autoreleasepool {
         gRoot = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
         [[NSFileManager defaultManager] createDirectoryAtPath:gRoot withIntermediateDirectories:YES attributes:nil error:NULL];
         gPath = [gRoot stringByAppendingPathComponent:@"gps.plist"];
-        BasicTests(); FailureAndFreezeTests(); ConcurrencyTests();
+        ReadEpochTests(); BasicTests(); FailureAndFreezeTests(); ConcurrencyTests();
         [[NSFileManager defaultManager] removeItemAtPath:gRoot error:NULL]; gPath = nil; gRoot = nil; gExpected = nil;
         printf("GPS writer: %u/%u checks passed\n", atomic_load(&gChecks) - atomic_load(&gFailures), atomic_load(&gChecks));
     }

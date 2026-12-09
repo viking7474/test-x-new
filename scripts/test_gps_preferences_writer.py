@@ -29,9 +29,18 @@ def source_contracts(writer=None, manager=None, ui=None):
     assert b.index('if (locked) [lock unlock];') < b.index('request = nil; frozen = nil; old = nil;') < b.index('gPXGPSWriting = NO;')
     assert 'path = nil; updates = nil; removeKeys = nil;' in b and '@catch' in b
     assert 'atomic_load_explicit(&gPXGPSWriteVersion, memory_order_acquire)' in current
+    assert b.index('atomic_fetch_add_explicit(&gPXGPSReadEpoch, 1, memory_order_acq_rel)') < b.index('old = PXReadRuntimeSourceDictionary')
+    assert b.index('if (readEpochOpen) atomic_fetch_add_explicit(&gPXGPSReadEpoch, 1, memory_order_release)') < b.index('if (locked) [lock unlock];')
+    assert 'readEpochOpen = YES;' in b
+    read_current = method(w, 'BOOL PXGPSPreferencesReadEpochIsCurrent(uint64_t epoch)')
+    assert '!(epoch & 1) && epoch == PXGPSPreferencesReadEpoch()' in read_current
+    assert 'atomic_load_explicit(&gPXGPSReadEpoch, memory_order_acquire)' in method(w, 'uint64_t PXGPSPreferencesReadEpoch(void)')
     assert 'object_getClass(receipt) == PXGPSWriteReceipt.class' in current and '[lock lock]' not in current and 'PXGPSWriterLock()' not in current
     assert c.index('PXWriteGPSPreferences(path, updates, keys, error)') < c.index('@synchronized(self)') < c.index('PXGPSWriteReceiptIsCurrent(receipt)') < c.index('_gpsStateEpoch++;')
     assert 'gPXGPSCommandPreparing = NO;' in c and 'retiredPin = nil; retiredSnapshot = nil;' in c
+    on = c.split('} else if (kind == PXGPSToggleOn) {', 1)[1].split('} else {', 1)[0]
+    assert '_gpsCoordinateKnown = valid;' in on and '_latitude = valid ? latitude : 0; _longitude = valid ? longitude : 0;' in on
+    assert 'if (!valid) _locationSpoofSnapshot = nil;' in on
     assert 'writeToFile:' not in m and 'dictionaryWithContentsOfFile:' not in method(m, '- (void)saveSpoofingLocation:(NSDictionary *)location')
     assert 'Observer failure is not rollback' not in w and 'postNotificationName:' not in w and 'dispatch_async' not in w
     publish = method(m, '- (void)publishGPSLocationChange:(NSDictionary *)info')
@@ -41,6 +50,7 @@ def source_contracts(writer=None, manager=None, ui=None):
     apply = method(u, '- (NSDictionary *)applyTargetRegionResponse:(NSDictionary *)json')
     assert apply.index('persistPinnedTargetRegionFromResponse:') < apply.index('savePinnedLocation:') < apply.index('PXWriteGPSPreferences(') < apply.index('[self publishTargetRegionChanged]')
     assert 'writeToFile:' not in apply and '@"gpsCommitted": @(gpsReceipt != nil)' in apply
+    assert '@"gpsRequiresAppReopen": @(gpsReceipt != nil)' in apply and 'Reopen target apps to apply GPS.' in apply
     assert '@"Region saved; GPS update failed. Try syncing again."' in apply and 'gpsReceipt = nil; json = nil;' in apply
     assert 'PXPreferencesPath()' in method(u, 'static NSString *PXTargetRegionGPSPath(void)')
     for path in ('tests/PXGPSPreferencesWriterTests.m', 'tests/PXGPSManagerReadStateTests.m', 'tests/PXTargetRegionLifecycleTests.m'):

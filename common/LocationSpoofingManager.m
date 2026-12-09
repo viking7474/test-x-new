@@ -71,6 +71,11 @@ static NSDictionary *PXGPSCopyValidatedPin(id pin) {
     @finally { pin = nil; frozen = nil; }
 }
 
+static NSError *PXGPSReloadError(NSInteger code, NSString *message) {
+    @try { return [NSError errorWithDomain:@"WeaponXGPSReload" code:code userInfo:@{NSLocalizedDescriptionKey: message}]; }
+    @finally { message = nil; }
+}
+
 // Constants
 static NSString *PLIST_NAME = @"com.weaponx.gpsspoofing.plist";
 static NSString *GLOBAL_SCOPE_PLIST = @"com.hydra.tlinkios.global_scope.plist";
@@ -225,6 +230,73 @@ NSDate *lastCacheRefreshTime = nil;  // Shared between shouldSpoofApp and refres
     }
 }
 
+- (BOOL)reloadSpoofingStateWithError:(NSError **)error {
+    if (error) *error = nil;
+    if (gPXGPSReadingPreferences || gPXGPSCommandPreparing) {
+        if (error) *error = PXGPSReloadError(1, @"Reentrant GPS reload rejected");
+        return NO;
+    }
+    gPXGPSReadingPreferences = YES;
+    NSString *path = nil;
+    NSDictionary *settings = nil, *pin = nil, *retiredPin = nil;
+    PXLocationSpoofSnapshot *retiredSnapshot = nil;
+    id rawPin = nil, toggle = nil;
+    NSError *failure = nil;
+    uint64_t stateEpoch = 0, pinEpoch = 0, sourceEpoch = 0;
+    @try {
+        sourceEpoch = PXGPSPreferencesReadEpoch();
+        if (!PXGPSPreferencesReadEpochIsCurrent(sourceEpoch)) {
+            if (error) *error = PXGPSReloadError(2, @"GPS writer is busy; retry reload");
+            return NO;
+        }
+        @synchronized(self) { stateEpoch = _gpsStateEpoch; pinEpoch = _pinnedLocationCacheEpoch; }
+        double now = PXGPSCacheNow();
+        path = [self spoofingPlistPath];
+        settings = PXReadRuntimeSourceDictionary(path, &failure);
+        if (!settings) {
+            if (error) *error = failure ?: PXGPSReloadError(3, @"GPS source could not be read");
+            return NO;
+        }
+        rawPin = settings[@"PinnedLocation"]; toggle = settings[@"GPSSpoofingToggleEnabled"];
+        pin = PXGPSCopyValidatedPin(rawPin);
+        if ((rawPin && !pin) || (toggle && ![toggle isKindOfClass:NSNumber.class] && ![toggle isKindOfClass:NSString.class])) {
+            if (error) *error = PXGPSReloadError(4, @"Invalid GPS pin or toggle");
+            return NO;
+        }
+        double latitude = NAN, longitude = NAN;
+        BOOL valid = PXGPSPinCoordinates(pin, &latitude, &longitude);
+        BOOL enabled = [toggle boolValue];
+        BOOL superseded = NO;
+        @synchronized(self) {
+            // The source checkpoint is scalar-only; never acquire writer gate
+            // or read disk while holding the manager monitor.
+            superseded = stateEpoch != _gpsStateEpoch || pinEpoch != _pinnedLocationCacheEpoch ||
+                !PXGPSPreferencesReadEpochIsCurrent(sourceEpoch);
+            if (!superseded) {
+                BOOL changed = _spoofingToggleState != enabled || _spoofingEnabled != (enabled && valid) ||
+                    _gpsCoordinateKnown != valid || (valid && (_latitude != latitude || _longitude != longitude));
+                retiredPin = _cachedPinnedLocation;
+                if (changed) { retiredSnapshot = _locationSpoofSnapshot; _locationSpoofSnapshot = nil; }
+                _spoofingToggleState = enabled; _spoofingEnabled = enabled && valid;
+                _gpsCoordinateKnown = valid; _latitude = valid ? latitude : 0; _longitude = valid ? longitude : 0;
+                _cachedPinnedLocation = pin; _lastPinnedLocationReadTime = now;
+                _gpsStateEpoch++; _pinnedLocationCacheEpoch++;
+            }
+        }
+        if (superseded) {
+            if (error) *error = PXGPSReloadError(5, @"GPS state changed during reload; retry");
+            return NO;
+        }
+        return YES;
+    } @catch (__unused NSException *exception) {
+        if (error) *error = PXGPSReloadError(6, @"GPS reload failed");
+        return NO;
+    } @finally {
+        path = nil; settings = nil; pin = nil; retiredPin = nil; retiredSnapshot = nil;
+        rawPin = nil; toggle = nil; failure = nil; gPXGPSReadingPreferences = NO;
+    }
+}
+
 - (BOOL)isSpoofingEnabled {
     uint64_t epoch = 0;
     @synchronized(self) {
@@ -314,7 +386,9 @@ NSDate *lastCacheRefreshTime = nil;  // Shared between shouldSpoofApp and refres
                 _cachedPinnedLocation = nil; _lastPinnedLocationReadTime = 0; _locationSpoofSnapshot = nil;
             } else if (kind == PXGPSToggleOn) {
                 _spoofingToggleState = YES; _spoofingEnabled = valid;
-                if (valid) { _latitude = latitude; _longitude = longitude; _gpsCoordinateKnown = YES; }
+                _gpsCoordinateKnown = valid;
+                _latitude = valid ? latitude : 0; _longitude = valid ? longitude : 0;
+                if (!valid) _locationSpoofSnapshot = nil;
                 _cachedPinnedLocation = pin; _lastPinnedLocationReadTime = now;
             } else {
                 _spoofingToggleState = NO; _spoofingEnabled = NO;

@@ -27,7 +27,8 @@ METHODS = ['- (instancetype)init', ENABLED,
     '- (BOOL)saveSpoofingLocation:(NSDictionary *)location error:(NSError **)error',
     '- (BOOL)saveSpoofingToggleState:(BOOL)enabled error:(NSError **)error',
     '- (PXLocationSensorState)currentSensorState', '- (BOOL)positionVariationsEnabled',
-    '- (void)setPositionVariationsEnabled:(BOOL)enabled']
+    '- (void)setPositionVariationsEnabled:(BOOL)enabled',
+    '- (BOOL)reloadSpoofingStateWithError:(NSError **)error']
 
 def helpers(s):
     return s[s.index('// GPS remains a separate live preference file'):s.index('// Constants')]
@@ -38,6 +39,31 @@ def monitor_blocks(body):
         block = method(body, '@synchronized(self)')
         yield block
         body = body[body.index(block) + len(block):]
+
+RELOAD = '- (BOOL)reloadSpoofingStateWithError:(NSError **)error'
+
+def reload_contracts(source=None):
+    s = MANAGER.read_text(encoding='utf8') if source is None else source
+    b = method(s, RELOAD)
+    assert b.index('if (gPXGPSReadingPreferences || gPXGPSCommandPreparing)') < b.index('gPXGPSReadingPreferences = YES;') < b.index('PXGPSPreferencesReadEpoch();')
+    assert b.index('if (!PXGPSPreferencesReadEpochIsCurrent(sourceEpoch))') < b.index('PXGPSCacheNow();') < b.index('[self spoofingPlistPath]')
+    assert b.count('PXReadRuntimeSourceDictionary(path, &failure)') == 1
+    assert 'if (!settings)' in b and 'failure ?: PXGPSReloadError' in b
+    assert '(rawPin && !pin)' in b and '[toggle isKindOfClass:NSNumber.class]' in b and '[toggle isKindOfClass:NSString.class]' in b
+    assert 'stateEpoch != _gpsStateEpoch || pinEpoch != _pinnedLocationCacheEpoch' in b
+    assert b.count('PXGPSPreferencesReadEpochIsCurrent(sourceEpoch)') == 2
+    assert 'if (!superseded)' in b and 'if (superseded)' in b
+    assert 'if (changed) { retiredSnapshot = _locationSpoofSnapshot; _locationSpoofSnapshot = nil; }' in b
+    for assignment in ('_spoofingToggleState = enabled; _spoofingEnabled = enabled && valid;',
+        '_gpsCoordinateKnown = valid; _latitude = valid ? latitude : 0; _longitude = valid ? longitude : 0;',
+        '_cachedPinnedLocation = pin; _lastPinnedLocationReadTime = now;', '_gpsStateEpoch++; _pinnedLocationCacheEpoch++;'):
+        assert assignment in b
+    for locked in monitor_blocks(b):
+        assert 'PXReadRuntimeSourceDictionary' not in locked and 'PXGPSCacheNow' not in locked and 'PXGPSReloadError' not in locked
+    for forbidden in ('PXWriteGPSPreferences', 'postNotificationName:', 'publishGPSLocationChange:', 'dispatch_', 'NSTimer', 'while ('):
+        assert forbidden not in b
+    assert 'rawPin = nil; toggle = nil; failure = nil; gPXGPSReadingPreferences = NO;' in b
+    assert 'retiredPin = nil; retiredSnapshot = nil;' in b and '@catch' in b and '@finally' in b
 
 def source_contracts(source=None):
     s = MANAGER.read_text(encoding='utf8') if source is None else source
@@ -84,6 +110,7 @@ def source_contracts(source=None):
     assert 'scripts/test_gps_manager_read_state.py --native' in (ROOT / '.github/workflows/build-ios-arm.yml').read_text()
     assert 'scripts/test_gps_manager_read_state.py' in (ROOT / 'scripts/release_hardening.py').read_text()
     check_macro_arity((ROOT / 'tests/PXGPSManagerReadStateTests.m').read_text(encoding='utf8'), 'gps-manager')
+    reload_contracts(s)
     print('PASS: GPS typed pin/positive-cache/state-adoption source contracts (native/device not implied)')
 
 def generate_fragments(folder):
@@ -100,6 +127,10 @@ def generate_fragments(folder):
     # Only deterministic RNG dependency naming, not a rewritten algorithm.
     joined = '\n\n'.join(bodies)
     assert joined.count('arc4random_uniform(') == 2
+    assert joined.count('PXReadRuntimeSourceDictionary(') == 1
+    joined = joined.replace('PXReadRuntimeSourceDictionary(', 'PXFixtureReadDictionary(')
+    assert joined.count('PXGPSPreferencesReadEpoch()') == 1
+    joined = joined.replace('PXGPSPreferencesReadEpoch()', 'PXFixtureReadEpoch()')
     (folder / 'PXGPSBodies.inc').write_text(joined.replace('arc4random_uniform(', 'PXFixtureRandom('), encoding='utf8')
     (folder / 'PXGPSDeclarations.inc').write_text('\n'.join(b.split(' {', 1)[0] + ';' for b in bodies), encoding='utf8')
 

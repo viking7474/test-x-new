@@ -870,6 +870,12 @@ Local **88/89 Python +5/5 Node**, source/RootHide gates/21 negatives/exact fragm
 
 Local **89/90 Python +5/5 Node**, source/RootHide gates/19 negatives/exact fragments/8 compile +8 run recipes/preservation/diff pass; Keychain Windows baseline failure và native/Logos/Theos/device/R4 evidence pending. Builder/jitter/RNG, transforms/wrappers, GPS writers/readers/TargetRegion, movement/bootstrap/package giữ nguyên. File-only/cross-instance live pin/toggle invalidation/restart contract là P1 tiếp theo; manifest 19/25/statuses/H5S-partial và release NOT_READY không đổi.
 
+#### R2N — GPS explicit reload / app-reopen contract (2026-12-09)
+
+[Báo cáo R2N](audit-implementation/PATCH-R2N-gps-explicit-reload-contract.md), baseline b80c1ee. Chốt actual file-only behavior: app đích cần đóng/mở lại, TargetRegion có advice và structured flag; không hứa automatic live propagation. New cold reload API đọc một typed map, adopt whole manager state/cache với self + source read-overlap checkpoints; fail không overwrite old/newer RAM, busy không chờ writer gate. Sửa toggle-on missing pin còn giữ known coordinate cũ. Init/hot hooks/builder/sensor/movement/bootstrap/package và source-only save semantics giữ nguyên.
+
+Local **89/90 Python +5/5 Node**, source/RootHide gates/24 negatives/extraction/10 compile +14 run recipe captures/preservation/diff pass; Keychain Windows baseline và native/Theos/device/R4 evidence pending. Manifest 19/25/statuses/H5S-partial, R2-01–03 và release NOT_READY không đổi. Explicit reload không tự chạy ở process khác; immediate propagation/revocation chưa phải supported behavior. Tiếp theo: actual candidate evidence và remaining source authority/legacy findings, không mở movement hoặc Backup/Restore roadmap.
+
 ## 6. Tóm tắt lịch sử trước đối soát Đợt 1
 
 Bản ghi sau được giữ để truy nguyên những xác nhận build trước đây. Các câu như “Patch 5–8 chưa triển khai” và “chờ CI” ở đây là trạng thái cũ, đã được thay bằng bảng hiện hành ngày 2026-12-01; không dùng chúng để quyết định phần việc còn lại.

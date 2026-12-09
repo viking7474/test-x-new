@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#include <stdint.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -21,5 +22,12 @@ FOUNDATION_EXPORT PXGPSWriteReceipt * _Nullable PXWriteGPSPreferences(
 /// attempt supersedes the receipt even if that attempt fails verification.
 /// A later attempt after this check cannot be revoked by the returned YES.
 FOUNDATION_EXPORT BOOL PXGPSWriteReceiptIsCurrent(PXGPSWriteReceipt * _Nullable receipt);
+
+/// Read-overlap checkpoint for an explicit reload of the current disk map.
+/// Odd means a cooperating writer is in flight; equality to an even epoch
+/// excludes observed same-process writes, including failed attempts. This is
+/// not a write acknowledgement, file identity, or cross-process lock.
+FOUNDATION_EXPORT uint64_t PXGPSPreferencesReadEpoch(void);
+FOUNDATION_EXPORT BOOL PXGPSPreferencesReadEpochIsCurrent(uint64_t epoch);
 
 NS_ASSUME_NONNULL_END
