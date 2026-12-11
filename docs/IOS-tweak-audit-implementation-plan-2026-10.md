@@ -876,6 +876,12 @@ Local **89/90 Python +5/5 Node**, source/RootHide gates/19 negatives/exact fragm
 
 Local **89/90 Python +5/5 Node**, source/RootHide gates/24 negatives/extraction/10 compile +14 run recipe captures/preservation/diff pass; Keychain Windows baseline và native/Theos/device/R4 evidence pending. Manifest 19/25/statuses/H5S-partial, R2-01–03 và release NOT_READY không đổi. Explicit reload không tự chạy ở process khác; immediate propagation/revocation chưa phải supported behavior. Tiếp theo: actual candidate evidence và remaining source authority/legacy findings, không mở movement hoặc Backup/Restore roadmap.
 
+#### R2O — Identifier settings canonical presence / loader errors (2026-12-09)
+
+[Báo cáo R2O](audit-implementation/PATCH-R2O-identifier-settings-authority.md), baseline b0ec2ee. Hai live loader branches chọn legacy chỉ sau ENOENT và dùng same bounded/error-aware packet reader; canonical failures không thành legacy/default fallback. Reader reject observed namespace drift, detach paths và guard reentry/selected roots. RootHide injected early-return, manager standalone recovery/capture, normal defaults/flags/scope cache adoption và all writers/hooks/GPS/bootstrap/package giữ nguyên.
+
+Local **90/91 Python +5/5 Node**, source/RootHide gates/24 negatives/extraction/6 compile +10 run recipe captures/preservation/diff pass. Keychain Windows baseline và native/Theos/device/R4 evidence pending. Rootful corrupted-source failure preserve RAM/cache theo existing manager convention; không hứa immediate revocation/global tuple atomicity. Manifest 19/25/statuses/H5S-partial, R2-01–03 và release NOT_READY giữ nguyên; remaining source/defaults/publication boundaries tiếp tục đối soát.
+
 ## 6. Tóm tắt lịch sử trước đối soát Đợt 1
 
 Bản ghi sau được giữ để truy nguyên những xác nhận build trước đây. Các câu như “Patch 5–8 chưa triển khai” và “chờ CI” ở đây là trạng thái cũ, đã được thay bằng bảng hiện hành ngày 2026-12-01; không dùng chúng để quyết định phần việc còn lại.

@@ -99,6 +99,8 @@ STATICS = [
     'static NSDictionary *PXPrepareScopeAdditionRecord(NSString *bundleID, Class proxyClass)',
     'static BOOL PXScopeVersionFieldsMatch(NSDictionary *record, NSDictionary *basis)',
     'static BOOL PXValidateManagerSettingsSources(NSDictionary *settings, NSDictionary *scope, NSError **error)',
+    'static NSError *PXIdentifierSettingsReadError(NSString *message)',
+    'static NSDictionary *PXCaptureIdentifierSettingsSources(NSString *canonicalPath, NSString *legacyPath, NSString *scopePath, NSError **error)',
     'static NSString *PXWebCompatMaxIOSForDeviceMaxIOS(NSString *deviceMaxIOS)',
     'static NSUInteger PXRandomIndex3(NSUInteger upperBoundExclusive)',
     'static NSString *PXGenerateIMEIFromAuthoritativeTACs(NSArray *tacs)',
@@ -232,7 +234,11 @@ def generate_native_fragments(folder):
         if signature == 'static BOOL PXPopulateCanonicalCellularIdentity':
             start = manager.index(signature + '(')
             signature = manager[start:manager.index(' {', start)]
-        statics.append(method(manager, signature))
+        body = method(manager, signature)
+        if signature.startswith('static NSDictionary *PXCaptureIdentifierSettingsSources('):
+            assert body.count('PXReadRuntimeSourceDictionary(') == 2
+            body = body.replace('PXReadRuntimeSourceDictionary(', 'PXFixtureReadVerificationDictionary(')
+        statics.append(body)
     (folder / 'PXDeviceGroupStatics.inc').write_text('\n\n'.join(statics), encoding='utf-8')
 
 

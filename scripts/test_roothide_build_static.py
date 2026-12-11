@@ -247,9 +247,12 @@ require('if (!PXIdentifierManagerIsManagerProcess())' in current_value_method an
         current_value_method.index('PXIdentitySnapshot *runtimeSnapshot = PXCurrentIdentitySnapshot();'),
         "RootHide manager can still read identifier values from a stale runtime snapshot")
 full_settings_save = method(identifier_manager, '- (BOOL)saveSettingsWithSourceCommitIdentifier:(NSString **)identifier forIdentifier:(NSString *)type beforeImage:(NSDictionary **)beforeImage error:(NSError **)error')
+settings_source_reader = method(identifier_manager, 'static NSDictionary *PXCaptureIdentifierSettingsSources(NSString *canonicalPath, NSString *legacyPath, NSString *scopePath, NSError **error)')
 require('PXCanonicalIdentifierToggleKeys' in identifier_manager and
         'PXSanitizedIdentifierSettings(self.settings)' in identifier_manager and
-        'dictionaryWithContentsOfFile:prefsFile' in identifier_manager and
+        'PXCaptureIdentifierSettingsSources(prefsFile, legacyPrefsFile, scopedAppsFile,' in identifier_manager and
+        'PXReadRuntimeSourceDictionary(selected, error)' in settings_source_reader and
+        settings_source_reader.count('if (code != ENOENT)') == 2 and
         'NSDictionary *normalizedFlags = PXSanitizedIdentifierSettings(settingsSnapshot);' in full_settings_save and
         'saveDict[@"EnabledIdentifiers"] = normalizedFlags;' in full_settings_save and
         'if (hasStorage) saveDict[@"StorageSystemEnabled"] = normalizedStorage;' in full_settings_save and

@@ -92,6 +92,9 @@ jobs:
       - name: Sensor state tuple boundaries
         run: python3 scripts/test_sensor_state_tuple.py --native
 
+      - name: Identifier settings presence and load authority
+        run: python3 scripts/test_identifier_settings_authority.py --native
+
       - name: Test native captured runtime snapshot reader
         run: python3 scripts/test_runtime_snapshot_reader.py --native
 

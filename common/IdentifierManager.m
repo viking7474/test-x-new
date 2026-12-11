@@ -43,6 +43,8 @@
 #import <sys/sysctl.h>
 #include <math.h>
 #include <limits.h>
+#include <sys/stat.h>
+#include <errno.h>
 
 @interface LSApplicationWorkspace
 + (id)defaultWorkspace;
@@ -229,6 +231,70 @@ static BOOL PXValidateManagerSettingsSources(NSDictionary *settings, NSDictionar
     if (!reason) return YES;
     if (error) *error = [NSError errorWithDomain:@"com.hydra.tlinkios" code:6039 userInfo:@{NSLocalizedDescriptionKey: reason}];
     return NO;
+}
+
+static NSError *PXIdentifierSettingsReadError(NSString *message) {
+    @try { return [NSError errorWithDomain:@"com.hydra.tlinkios" code:6060 userInfo:@{NSLocalizedDescriptionKey: message}]; }
+    @finally { message = nil; }
+}
+
+// Presence decides authority. A failed existence probe is not permission to
+// revive legacy flags. Manager callers run this inside their source capture.
+static NSDictionary *PXCaptureIdentifierSettingsSources(NSString *canonicalPath, NSString *legacyPath, NSString *scopePath, NSError **error) {
+    static __thread BOOL reading;
+    int savedErrno = errno;
+    if (error) *error = nil;
+    if (reading) {
+        if (error) *error = PXIdentifierSettingsReadError(@"Reentrant settings read rejected");
+        errno = savedErrno; return nil;
+    }
+    reading = YES;
+    NSString *canonical = nil, *legacy = nil, *scope = nil, *selected = nil;
+    NSDictionary *settings = nil, *scopedApps = nil;
+    @try {
+        if (![canonicalPath isKindOfClass:NSString.class] || ![legacyPath isKindOfClass:NSString.class] || ![scopePath isKindOfClass:NSString.class]) {
+            if (error) *error = PXIdentifierSettingsReadError(@"Invalid settings paths"); return nil;
+        }
+        canonical = [canonicalPath copy]; legacy = [legacyPath copy]; scope = [scopePath copy];
+        if (!canonical.isAbsolutePath || ![canonical isEqualToString:canonical.stringByStandardizingPath] ||
+            !legacy.isAbsolutePath || ![legacy isEqualToString:legacy.stringByStandardizingPath] ||
+            !scope.isAbsolutePath || ![scope isEqualToString:scope.stringByStandardizingPath]) {
+            if (error) *error = PXIdentifierSettingsReadError(@"Invalid settings paths"); return nil;
+        }
+        struct stat before = {0}, after = {0};
+        BOOL legacyFallback = NO, selectedAbsent = NO;
+        selected = canonical;
+        if (lstat(canonical.fileSystemRepresentation, &before) != 0) {
+            int code = errno;
+            if (code != ENOENT) { if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:code userInfo:nil]; return nil; }
+            legacyFallback = YES; selected = legacy;
+            if (lstat(legacy.fileSystemRepresentation, &before) != 0) {
+                code = errno;
+                if (code != ENOENT) { if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:code userInfo:nil]; return nil; }
+                selectedAbsent = YES;
+            }
+        }
+        settings = PXReadRuntimeSourceDictionary(selected, error);
+        if (!settings) return nil;
+        scopedApps = PXReadRuntimeSourceDictionary(scope, error);
+        if (!scopedApps || !PXValidateManagerSettingsSources(settings, scopedApps, error)) return nil;
+        int observed = lstat(selected.fileSystemRepresentation, &after);
+        int observedError = errno;
+        if (selectedAbsent ? (observed == 0 || observedError != ENOENT) :
+            (observed != 0 || before.st_dev != after.st_dev || before.st_ino != after.st_ino || before.st_size != after.st_size)) {
+            if (error) *error = PXIdentifierSettingsReadError(@"Settings source changed during read"); return nil;
+        }
+        if (legacyFallback && (lstat(canonical.fileSystemRepresentation, &after) == 0 || errno != ENOENT)) {
+            if (error) *error = PXIdentifierSettingsReadError(@"Canonical settings appeared during legacy read"); return nil;
+        }
+        return @{ @"settings": settings, @"scope": scopedApps };
+    } @catch (__unused NSException *exception) {
+        if (error) *error = PXIdentifierSettingsReadError(@"Settings source read failed"); return nil;
+    } @finally {
+        canonical = nil; legacy = nil; scope = nil; selected = nil; settings = nil; scopedApps = nil;
+        canonicalPath = nil; legacyPath = nil; scopePath = nil;
+        reading = NO; errno = savedErrno;
+    }
 }
 
 static BOOL PXScopeVersionFieldsMatch(NSDictionary *record, NSDictionary *basis) {
@@ -3785,67 +3851,22 @@ NSDate *bootTime = [[UptimeManager sharedManager] currentBootTimeForProfile:prof
     PXLog(@"[WeaponX] Loading settings...");
     
     NSString *prefsFile = PXTLinkIOSSettingsPath();
+    NSString *legacyPrefsFile = [PXPreferencesPath() stringByAppendingPathComponent:@"com.hydra.tlinkios.plist"];
     NSString *scopedAppsFile = PXGlobalScopePath();
-    
-    NSFileManager *fileManager = [NSFileManager defaultManager];
-    if (!PXIdentifierManagerIsManagerProcess() && ![fileManager fileExistsAtPath:prefsFile]) {
-        PXLog(@"[WeaponX] Settings not found at default path: %@", prefsFile);
-        NSString *legacyPrefsFile = [PXPreferencesPath() stringByAppendingPathComponent:@"com.hydra.tlinkios.plist"];
-        if ([fileManager fileExistsAtPath:legacyPrefsFile]) {
-            prefsFile = legacyPrefsFile;
-            PXLog(@"[WeaponX] Checking fallback legacy path: %@", prefsFile);
-        }
-    }
-    
-    PXLog(@"[WeaponX] Final settings file path: %@", prefsFile);
-    PXLog(@"[WeaponX] Final scoped apps file path: %@", scopedAppsFile);
-
     NSDictionary *managerSources = nil;
     if (PXIdentifierManagerIsManagerProcess()) {
         managerSources = PXCaptureRuntimeSources(^NSDictionary *(NSError **error) {
-            // Select the legacy path under the same gate as both source reads.
-            NSString *settingsPath = PXTLinkIOSSettingsPath();
-            if (![fileManager fileExistsAtPath:settingsPath]) {
-                NSString *legacyPath = [PXPreferencesPath() stringByAppendingPathComponent:@"com.hydra.tlinkios.plist"];
-                if ([fileManager fileExistsAtPath:legacyPath]) settingsPath = legacyPath;
-            }
-            NSDictionary *settings = PXReadRuntimeSourceDictionary(settingsPath, error);
-            if (!settings) return nil;
-            NSDictionary *scope = PXReadRuntimeSourceDictionary(scopedAppsFile, error);
-            if (!scope || !PXValidateManagerSettingsSources(settings, scope, error)) return nil;
-            return @{ @"settings": settings, @"scope": scope };
+            // Presence selection and both reads share the cooperating source gate.
+            return PXCaptureIdentifierSettingsSources(prefsFile, legacyPrefsFile, scopedAppsFile, error);
         }, &sourceError);
-        if (!managerSources) { self.error = sourceError; return; }
-    }
-
-    // Sandboxed injected apps consume the RootHide runtime mirror. The manager
-    // app itself must read the live settings file so a freshly toggled value is
-    // never masked by a not-yet-republished snapshot.
-    NSDictionary *loadedDict = managerSources[@"settings"];
-#if defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)
-    if (!PXIdentifierManagerIsManagerProcess()) {
-        NSDictionary *runtimeTLinkSettings = PXCaptureRuntimeSnapshot().tlinkSettings;
-        if (runtimeTLinkSettings.count) loadedDict = runtimeTLinkSettings;
-    }
-#endif
-    if (!loadedDict) loadedDict = [NSDictionary dictionaryWithContentsOfFile:prefsFile];
-    if (loadedDict) {
-        PXLog(@"[WeaponX] Successfully loaded settings dictionary.");
     } else {
-        PXLog(@"[WeaponX] Failed to load settings dictionary (file may imply empty or permission denied?)");
+        // Rootful injected hosts retain live authority, with the same bounded
+        // missing-versus-error policy. RootHide injected hosts returned above.
+        managerSources = PXCaptureIdentifierSettingsSources(prefsFile, legacyPrefsFile, scopedAppsFile, &sourceError);
     }
-
-    // Load scoped apps from the same RootHide runtime publication when
-    // available so scope and identity belong to one daemon-owned generation.
+    if (!managerSources) { self.error = sourceError; return; }
+    NSDictionary *loadedDict = managerSources[@"settings"];
     NSDictionary *scopedAppsDict = managerSources[@"scope"];
-#if defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)
-    if (!PXIdentifierManagerIsManagerProcess()) {
-        NSDictionary *runtimeScope = PXCaptureRuntimeSnapshot().globalScope;
-        if (runtimeScope.count) scopedAppsDict = runtimeScope;
-    }
-#endif
-    if (!scopedAppsDict) scopedAppsDict = [NSDictionary dictionaryWithContentsOfFile:scopedAppsFile];
-    if (!managerSources && !PXValidateManagerSettingsSources(loadedDict, scopedAppsDict, &sourceError)) { self.error = sourceError; return; }
     NSMutableDictionary *newSettings = nil;
 
     // Check if settings are initialized

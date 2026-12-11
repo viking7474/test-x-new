@@ -718,7 +718,7 @@ def source_contracts():
     assert '[transaction dictionaryAtPath:prefsFile error:writeError]' in save
     assert 'setDictionary:saveDict atPath:prefsFile' in save and 'writeToFile:prefsFile' not in save
     load = method(manager, '- (void)loadSettings')
-    assert load.index('PXPerformStandaloneRuntimeSourceWrite') < load.index('fileExistsAtPath:prefsFile')
+    assert load.index('PXPerformStandaloneRuntimeSourceWrite') < load.index('PXCaptureIdentifierSettingsSources(')
     assert 'PXPerformRuntimeSourceWrite(' not in load
     assert 'if (PXIdentifierManagerIsManagerProcess() && !PXPerformStandaloneRuntimeSourceWrite(' in load
     injected_load_guard = '#if defined(THEOS_PACKAGE_SCHEME_ROOTHIDE)\n    if (!PXIdentifierManagerIsManagerProcess()) return;'
@@ -727,12 +727,14 @@ def source_contracts():
     assert 'PXCaptureRuntimeSources' in load
     packet = load.split('managerSources = PXCaptureRuntimeSources(', 1)[1].split('}, &sourceError)', 1)[0]
     assert 'dictionaryWithContentsOfFile:' not in packet
-    assert 'PXReadRuntimeSourceDictionary(settingsPath, error)' in packet
-    assert 'PXReadRuntimeSourceDictionary(scopedAppsFile, error)' in packet
-    assert packet.index('fileExistsAtPath:settingsPath') < packet.index('PXReadRuntimeSourceDictionary(settingsPath')
-    assert 'PXValidateManagerSettingsSources(settings, scope, error)' in packet
+    assert 'return PXCaptureIdentifierSettingsSources(prefsFile, legacyPrefsFile, scopedAppsFile, error);' in packet
+    reader = method(manager, 'static NSDictionary *PXCaptureIdentifierSettingsSources(NSString *canonicalPath, NSString *legacyPath, NSString *scopePath, NSError **error)')
+    assert 'PXReadRuntimeSourceDictionary(selected, error)' in reader and 'PXReadRuntimeSourceDictionary(scope, error)' in reader
+    assert 'PXValidateManagerSettingsSources(settings, scopedApps, error)' in reader
+    assert 'code != ENOENT' in reader and 'legacyFallback && (lstat(canonical.fileSystemRepresentation, &after)' in reader
+    assert 'fileExistsAtPath:' not in load and 'dictionaryWithContentsOfFile:' not in load
     assert 'if (!managerSources) { self.error = sourceError; return; }' in load
-    validation = 'if (!managerSources && !PXValidateManagerSettingsSources(loadedDict, scopedAppsDict, &sourceError)) { self.error = sourceError; return; }'
+    validation = 'if (!managerSources) { self.error = sourceError; return; }'
     assert validation in load
     assert load.index(validation) < load.index('self.settings = newSettings;') < load.index('self.scopedApps = newScope;')
     assert load.count('self.settings =') == 1 and load.count('self.scopedApps =') == 1

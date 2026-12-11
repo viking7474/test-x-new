@@ -19,6 +19,7 @@
 #import "TLinkIOSLogging.h"
 #import "DBDebugLogger.h"
 #include <sys/stat.h>
+#include <errno.h>
 #include <unistd.h>
 
 static NSUInteger gChecks, gFailures, gSelections, gCacheChanges;
@@ -4121,8 +4122,20 @@ static void TestFullSettingsLoadCacheAdmission(void) {
               "RootHide injected full load keeps early source and cache no op");
 #else
         CHECK([manager.scopedApps isEqual:renamed] && !manager.appEnabledCache.count && !manager.spoofCache.count && manager.error == sentinel &&
-              attempts == gStandaloneSourceAttempts && reads == gVerificationSourceReads && captures == gVerificationCaptures && [before isEqual:BatchSnapshot()],
+              attempts == gStandaloneSourceAttempts && reads + 2 == gVerificationSourceReads && captures == gVerificationCaptures && [before isEqual:BatchSnapshot()],
               "rootful legacy full load invalidates adopted scope caches without source owner recovery or capture");
+        NSData *readableSettings = [NSData dataWithContentsOfFile:PXTLinkIOSSettingsPath()];
+        id retainedSettings = manager.settings, retainedScope = manager.scopedApps;
+        [manager seedPersistenceCaches]; NSDictionary *retainedCaches = [manager persistenceCaches];
+        CHECK([@"malformed canonical" writeToFile:PXTLinkIOSSettingsPath() atomically:YES encoding:NSUTF8StringEncoding error:NULL],
+              "rootful full-load malformed canonical fixture seeded");
+        attempts = gStandaloneSourceAttempts; captures = gVerificationCaptures;
+        [manager loadSettings];
+        CHECK(manager.error && manager.error != sentinel && manager.settings == retainedSettings && manager.scopedApps == retainedScope &&
+              [retainedCaches isEqual:[manager persistenceCaches]] && attempts == gStandaloneSourceAttempts && captures == gVerificationCaptures,
+              "rootful full loader rejects corrupt canonical without defaults adoption or clearing prior decision caches");
+        CHECK([readableSettings writeToFile:PXTLinkIOSSettingsPath() atomically:YES], "rootful full-load valid source restored");
+        manager.error = sentinel;
 #endif
     } @finally { gManagerLoadRole = YES; }
     CHECK([gStore performStandaloneWrite:^BOOL(PXRuntimeSourceTransaction *tx, NSError **error) {
