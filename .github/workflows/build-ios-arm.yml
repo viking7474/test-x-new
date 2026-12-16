@@ -95,6 +95,9 @@ jobs:
       - name: Identifier settings presence and load authority
         run: python3 scripts/test_identifier_settings_authority.py --native
 
+      - name: Scope cache TTL and clock rollback
+        run: python3 scripts/test_scope_cache_clock.py --native
+
       - name: Test native captured runtime snapshot reader
         run: python3 scripts/test_runtime_snapshot_reader.py --native
 

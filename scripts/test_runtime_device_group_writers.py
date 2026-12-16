@@ -94,6 +94,8 @@ SIGNATURES += ['- (void)loadSettings',
                '- (BOOL)persistScopedApps:(NSDictionary *)apps adopt:(BOOL)adopt error:(NSError **)error']
 STATICS = [
     'static BOOL PXScopeRecordEnabled(id record)',
+    'static BOOL PXScopeDecisionAgeIsFresh(NSTimeInterval age)',
+    'static BOOL PXScopeReloadIsDue(NSTimeInterval now, NSTimeInterval previous)',
     'static BOOL PXScopeInfoRecordIsSafe(NSDictionary *record)',
     'static NSString *PXScopeOptionalKVCString(id proxy, NSString *key)',
     'static NSDictionary *PXPrepareScopeAdditionRecord(NSString *bundleID, Class proxyClass)',

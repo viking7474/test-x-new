@@ -2,7 +2,7 @@
 
 Baseline đối soát: `c8d08d0` (gồm Patch 8H); working tree sạch trước Đợt 1. Tài liệu này là bảng trạng thái hiện hành của [plan audit](../IOS-tweak-audit-implementation-plan-2026-10.md). Các báo cáo patch và xác nhận build cũ là lịch sử bằng chứng, không tự động ký nghiệm thu candidate mới.
 
-**Đợt 1: CLOSED_SCOPE. Đợt 2: IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H/R2I/R2J/R2K/R2L/R2M/R2N/R2O). Toàn chương trình: PARTIAL. Release gate: NOT_READY.** Đợt 1 chỉ sửa tài liệu, không sửa executable code, hook, build flags hoặc manifest enrollment.
+**Đợt 1: CLOSED_SCOPE. Đợt 2: IN_PROGRESS (R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H/R2I/R2J/R2K/R2L/R2M/R2N/R2O/R2P). Toàn chương trình: PARTIAL. Release gate: NOT_READY.** Đợt 1 chỉ sửa tài liệu, không sửa executable code, hook, build flags hoặc manifest enrollment.
 
 ## 1. Quy tắc ghi nhận tiến độ
 
@@ -75,8 +75,8 @@ Phạm vi trên không phải tuyên bố “audit toàn bộ source đã hoàn 
 | R1-02 | 1 | CLOSED_SCOPE | Quyết định movement 7A, activation inventory, deferred findings và reopen triggers; giữ active location behavior. |
 | R1-03 | 1 | CLOSED_SCOPE | Scope/exception và R2–R4 exit criteria rõ ràng; không hạ gate hoặc ghi pass thiếu evidence. |
 | R2-01 | 2 / P1 | IN_PROGRESS — R2A/R2B/R2C/R2D/R2E/R2F/R2G/R2H/R2O | Authority/remaining writer-reader inventory cho tám nhóm nguồn ở mục 3; disposition từng entry, sửa gap có bằng chứng; cập nhật manifest chỉ sau verification. |
-| R2-02 | 2 / P1 | IN_PROGRESS — R2A/R2B/R2H/R2I/R2J/R2K/R2L/R2M/R2N/R2O | Lifecycle/source-to-cache/publication còn mở trong flow đang hỗ trợ: create/switch/delete/Reset, failure/absence/reentry/newer-writer/partial distribution; mỗi finding có reproducer/evidence, patch khi cần và test. Không hứa whole Reset rollback hoặc recursive cleanup retry. |
-| R2-03 | 2 / P1 | IN_PROGRESS — security/Web/cache/traversal/active-GPS callback/read/write/sensor cohort R2D/R2E/R2F/R2G/R2H/R2I/R2J/R2K/R2L/R2M/R2N/R2O | Tổng hợp open correctness/compatibility findings từ các báo cáo hiện có cho active hooks, gồm active GPS; gộp duplicates/superseded cases và đóng từng finding. Không coi mọi chữ “pending” lịch sử là một bug mới cần patch. |
+| R2-02 | 2 / P1 | IN_PROGRESS — R2A/R2B/R2H/R2I/R2J/R2K/R2L/R2M/R2N/R2O/R2P | Lifecycle/source-to-cache/publication còn mở trong flow đang hỗ trợ: create/switch/delete/Reset, failure/absence/reentry/newer-writer/partial distribution; mỗi finding có reproducer/evidence, patch khi cần và test. Không hứa whole Reset rollback hoặc recursive cleanup retry. |
+| R2-03 | 2 / P1 | IN_PROGRESS — security/Web/cache/traversal/active-GPS callback/read/write/sensor cohort R2D/R2E/R2F/R2G/R2H/R2I/R2J/R2K/R2L/R2M/R2N/R2O/R2P | Tổng hợp open correctness/compatibility findings từ các báo cáo hiện có cho active hooks, gồm active GPS; gộp duplicates/superseded cases và đóng từng finding. Không coi mọi chữ “pending” lịch sử là một bug mới cần patch. |
 | R3-01 | 3 / bắt buộc | PENDING_EVIDENCE | CI compiler/native suites và extracted-package gates của đúng commit ở cả hai scheme; lưu run/lane/log/skip reasons và artifact SHA-256. Fix lỗi thật, không bỏ assertions để xanh. |
 | R3-02 | 3 / bắt buộc | PENDING_EVIDENCE | Device/package checklist, crash review, compatibility/scope parity và release-owner sign-off của đúng artifact. Mỗi failure phải có disposition; legacy bridge restart state ghi riêng. |
 | R4-01 | 4 / bắt buộc cho mục tiêu performance | PENDING_EVIDENCE | Same-device/same-workload before/after: launch, scroll/layout, request burst, profile/scope changes, idle; CPU/allocations/memory/I/O/wakeups/callback latency. Ghi noise/limits; không dùng test duration làm app benchmark. |
@@ -247,3 +247,9 @@ Local **89/90 Python +5/5 Node**, source/RootHide gates/24 negatives/CHECK/exact
 Normal source/default/normalization/cache-change policy và writer/hook/bootstrap/GPS/package/movement giữ nguyên. Rootful error behavior nay preserve old RAM như manager; không claim immediate revocation, global source tuple atomicity, full loadSettings lifetime/thread safety hoặc toàn tlinkSettings enrollment. Existing device-group fixture giữ manager/cache/failure cases và thêm rootful corrupt-source case; new helper fixture nối bốn scheme×ARC lanes.
 
 Local **90/91 Python +5/5 Node**, source/RootHide gates/24 negatives/CHECK/exact fragments/6 compile +10 run recipe captures/preservation/diff pass. Keychain Windows baseline failure giữ nguyên. Native/Theos/device/R4 evidence chưa có mới tại Windows; manifest 19/25/statuses/H5S-partial và release NOT_READY không đổi. Remaining R2 authority/defaults/publication boundaries vẫn mở.
+
+## 23. Đợt 2P — scope cache time validity / rollback discovery (2026-12-10)
+
+[Báo cáo R2P](PATCH-R2P-scope-cache-clock-validity.md), baseline `8f4ff0e`. Hai live scope decision caches reject negative/nonfinite ages, giữ exclusive 30s TTL. Missing-app reload phục hồi khi prior marker future/nonfinite, giữ ordinary strict >60s và không đọc source khi current clock nonfinite. Hai scalar helpers không thêm object/I/O/lock; RootHide captured bypass, packet shapes và existing source/adoption/error/log policies giữ nguyên.
+
+Local **91/92 Python +5/5 Node**, source/RootHide gates/16 negatives/CHECK/exact fragments/6 compile +10 run recipe captures/preservation/diff pass. Keychain Windows baseline failure giữ nguyên; native/Theos/device/R4 evidence chưa có mới. Future packet và actual source-discovery cases được thêm vào existing device fixture; new controlled-clock fixture nối bốn scheme×ARC lanes. Không claim monotonic real-time TTL, mọi source revocation/convergence hoặc toàn manager concurrency. Manifest 19/25/statuses/H5S-partial, R2-01–03 và release NOT_READY giữ nguyên.

@@ -192,6 +192,14 @@ static BOOL PXScopeRecordEnabled(id record) {
     return [record isKindOfClass:NSDictionary.class] && PXRuntimeReadBool(record[@"enabled"]);
 }
 
+static BOOL PXScopeDecisionAgeIsFresh(NSTimeInterval age) {
+    return isfinite(age) && age >= 0.0 && age < 30.0;
+}
+
+static BOOL PXScopeReloadIsDue(NSTimeInterval now, NSTimeInterval previous) {
+    return isfinite(now) && (!isfinite(previous) || now < previous || now - previous > 60.0);
+}
+
 // Export only shapes consumed safely by list/backup/freeze callers. Keep raw values.
 static BOOL PXScopeInfoRecordIsSafe(NSDictionary *record) {
     if (![record isKindOfClass:NSDictionary.class]) return NO;
@@ -3569,7 +3577,7 @@ NSDate *bootTime = [[UptimeManager sharedManager] currentBootTimeForProfile:prof
         NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
         
         // If the cache hasn't expired, use it
-        if (now - timestamp < 30.0) {
+        if (PXScopeDecisionAgeIsFresh(now - timestamp)) {
             return PXRuntimeReadBool(cachedDecision);
         }
     }
@@ -3613,7 +3621,7 @@ NSDate *bootTime = [[UptimeManager sharedManager] currentBootTimeForProfile:prof
     
     // Ensure we have the latest scoped apps data
     // Only reload scoped apps if we haven't reloaded recently
-    if (now - _appEnabledLastReloadTime > 60.0) { // Only reload every minute per instance
+    if (PXScopeReloadIsDue(now, _appEnabledLastReloadTime)) { // Recover after rollback; ordinary interval stays >60s.
         if (shouldLog) {
             PXLog(@"[WeaponX] IdentifierManager DEBUG: App not found directly, reloading scoped apps");
         }
@@ -4076,7 +4084,7 @@ NSDate *bootTime = [[UptimeManager sharedManager] currentBootTimeForProfile:prof
     NSDictionary *cached = [cachedValue isKindOfClass:NSDictionary.class] ? cachedValue : nil;
     id cachedDecision = cached[@"enabled"], cachedAt = cached[@"timestamp"];
     if (([cachedDecision isKindOfClass:NSNumber.class] || [cachedDecision isKindOfClass:NSString.class]) &&
-        [cachedAt isKindOfClass:NSDate.class] && [[NSDate date] timeIntervalSinceDate:cachedAt] < 30.0) {
+        [cachedAt isKindOfClass:NSDate.class] && PXScopeDecisionAgeIsFresh([[NSDate date] timeIntervalSinceDate:cachedAt])) {
         return PXRuntimeReadBool(cachedDecision);
     }
     

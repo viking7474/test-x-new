@@ -882,6 +882,12 @@ Local **89/90 Python +5/5 Node**, source/RootHide gates/24 negatives/extraction/
 
 Local **90/91 Python +5/5 Node**, source/RootHide gates/24 negatives/extraction/6 compile +10 run recipe captures/preservation/diff pass. Keychain Windows baseline và native/Theos/device/R4 evidence pending. Rootful corrupted-source failure preserve RAM/cache theo existing manager convention; không hứa immediate revocation/global tuple atomicity. Manifest 19/25/statuses/H5S-partial, R2-01–03 và release NOT_READY giữ nguyên; remaining source/defaults/publication boundaries tiếp tục đối soát.
 
+#### R2P — scope decision age / rollback reload recovery (2026-12-10)
+
+[Báo cáo R2P](audit-implementation/PATCH-R2P-scope-cache-clock-validity.md), baseline 8f4ff0e. Reject future/nonfinite cache ages tại hai live readers; recover missing-app reload throttle sau clock rollback hoặc malformed prior timestamp. Giữ exclusive TTL30, ordinary reload >60, invalid-now no-reload, packet/source/extension policies và RootHide captured early return. Chỉ thêm scalar helpers và ba gate expressions, không thêm timer/queue hoặc đổi clock authority.
+
+Local **91/92 Python +5/5 Node**, source/RootHide gates/16 negatives/extraction/6 compile +10 run recipe captures/preservation/diff pass. Keychain Windows baseline và native/Theos/device/R4 evidence pending. Snapshot/bootstrap/package/GPS/R2O/writers/movement giữ nguyên; mutable-cache concurrency và global source convergence không được fix này đóng. Manifest 19/25/statuses/H5S-partial và release NOT_READY không đổi.
+
 ## 6. Tóm tắt lịch sử trước đối soát Đợt 1
 
 Bản ghi sau được giữ để truy nguyên những xác nhận build trước đây. Các câu như “Patch 5–8 chưa triển khai” và “chờ CI” ở đây là trạng thái cũ, đã được thay bằng bảng hiện hành ngày 2026-12-01; không dùng chúng để quyết định phần việc còn lại.

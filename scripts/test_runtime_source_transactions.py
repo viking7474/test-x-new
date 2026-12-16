@@ -838,8 +838,10 @@ def source_contracts():
         assert declaration in state
     assert '_appEnabledCache = [NSMutableDictionary dictionary];' in method(manager, '- (instancetype)init')
     assert enabled_reader.count('_appEnabledCache =') == 0
-    assert 'now - timestamp < 30.0' in enabled_reader
-    assert 'if (now - _appEnabledLastReloadTime > 60.0)' in enabled_reader
+    assert 'PXScopeDecisionAgeIsFresh(now - timestamp)' in enabled_reader
+    assert 'if (PXScopeReloadIsDue(now, _appEnabledLastReloadTime))' in enabled_reader
+    assert 'isfinite(age) && age >= 0.0 && age < 30.0' in method(manager, 'static BOOL PXScopeDecisionAgeIsFresh(NSTimeInterval age)')
+    assert 'isfinite(now) && (!isfinite(previous) || now < previous || now - previous > 60.0)' in method(manager, 'static BOOL PXScopeReloadIsDue(NSTimeInterval now, NSTimeInterval previous)')
     assert enabled_reader.index('[self loadScopedApps];') < enabled_reader.index('_appEnabledLastReloadTime = now;')
     assert '[_appEnabledLastLoggedBundleID isEqualToString:bundleID]' in enabled_reader and 'now - _appEnabledLastLogTime > 30.0' in enabled_reader
     assert '_appEnabledLastLoggedBundleID = [bundleID copy];' in enabled_reader and '_appEnabledLastLogTime = now;' in enabled_reader
@@ -876,7 +878,7 @@ def source_contracts():
     assert 'stringByAppendingString:' not in spoof and '@"_timestamp"' not in spoof
     assert 'NSDictionary *cached = [cachedValue isKindOfClass:NSDictionary.class] ? cachedValue : nil;' in spoof
     assert '[cachedDecision isKindOfClass:NSNumber.class] || [cachedDecision isKindOfClass:NSString.class]' in spoof
-    assert '[cachedAt isKindOfClass:NSDate.class]' in spoof and 'timeIntervalSinceDate:cachedAt] < 30.0' in spoof
+    assert '[cachedAt isKindOfClass:NSDate.class]' in spoof and 'PXScopeDecisionAgeIsFresh([[NSDate date] timeIntervalSinceDate:cachedAt])' in spoof
     assert 'return PXRuntimeReadBool(cachedDecision);' in spoof
     assert 'self.spoofCache[bundleID] = @{ @"enabled": @(isInScope), @"timestamp": [NSDate date] };' in spoof
     assert spoof.count('self.spoofCache[bundleID] =') == 1

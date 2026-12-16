@@ -20,6 +20,7 @@
 #import "DBDebugLogger.h"
 #include <sys/stat.h>
 #include <errno.h>
+#include <math.h>
 #include <unistd.h>
 
 static NSUInteger gChecks, gFailures, gSelections, gCacheChanges;
@@ -3779,6 +3780,16 @@ static void TestScopeDecisionReaderPackets(void) {
     CHECK([manager shouldSpoofForBundle:@"fixture.packet"], "spoof packet retains fresh thirty second cached decision");
     manager.spoofCache[@"fixture.packet"] = @{ @"enabled": @YES, @"timestamp": [NSDate dateWithTimeIntervalSinceNow:-31.0] };
     CHECK(![manager shouldSpoofForBundle:@"fixture.packet"], "expired spoof packet recomputes current local scope");
+    manager.spoofCache[@"fixture.packet"] = @{ @"enabled": @YES, @"timestamp": [NSDate dateWithTimeIntervalSinceNow:3600] };
+    manager.appEnabledCache[@"fixture.packet"] = @{ @"enabled": @YES, @"timestamp": @(NSDate.date.timeIntervalSince1970 + 3600) };
+    CHECK(![manager shouldSpoofForBundle:@"fixture.packet"] && ![manager isApplicationEnabled:@"fixture.packet"],
+          "future decision dates cannot preserve stale positive scope after wall clock rollback");
+    manager.scopedApps[@"fixture.packet"][@"enabled"] = @YES;
+    manager.spoofCache[@"fixture.packet"] = @{ @"enabled": @NO, @"timestamp": [NSDate dateWithTimeIntervalSinceNow:3600] };
+    manager.appEnabledCache[@"fixture.packet"] = @{ @"enabled": @NO, @"timestamp": @(NSDate.date.timeIntervalSince1970 + 3600) };
+    CHECK([manager shouldSpoofForBundle:@"fixture.packet"] && [manager isApplicationEnabled:@"fixture.packet"],
+          "future negative decisions cannot hide newly enabled direct scope");
+    manager.scopedApps[@"fixture.packet"][@"enabled"] = @NO;
     NSArray *badPackets = @[@YES, @[], NSNull.null, @{ @"enabled": @YES },
         @{ @"enabled": @YES, @"timestamp": @1 }, @{ @"enabled": @[], @"timestamp": NSDate.date }];
     for (id packet in badPackets) {
@@ -4047,6 +4058,24 @@ static void TestScopeInfoExportOwnership(void) {
           "info export preserves source marker caches error notifications and provider counters");
 }
 
+static void TestScopeRollbackReload(void) {
+    gManagerLoadRole = YES;
+    NSDictionary *records = @{ @"fixture.clock.reload": @{ @"enabled": @YES } };
+    CHECK(SetSource(PXGlobalScopePath(), @"ScopedApps", records), "clock rollback discovery source seeded");
+    PXDeviceGroupFixture *manager = [PXDeviceGroupFixture new];
+    manager.scopedApps = [NSMutableDictionary dictionary];
+    manager.appEnabledLastReloadTime = NSDate.date.timeIntervalSince1970 + 3600;
+    NSUInteger reads = gVerificationSourceReads;
+    NSDictionary *before = BatchSnapshot(); NSUInteger notices = gBatchNotifications;
+    CHECK([manager isApplicationEnabled:@"fixture.clock.reload"] && gVerificationSourceReads > reads &&
+          [before isEqual:BatchSnapshot()] && notices == gBatchNotifications,
+          "rollback throttle permits actual source discovery without source writes or notifications");
+    manager.scopedApps = [NSMutableDictionary dictionary]; [manager.appEnabledCache removeAllObjects];
+    manager.appEnabledLastReloadTime = NAN; reads = gVerificationSourceReads;
+    CHECK([manager isApplicationEnabled:@"fixture.clock.reload"] && gVerificationSourceReads > reads && isfinite(manager.appEnabledLastReloadTime),
+          "malformed prior reload time is repaired by one accepted source read");
+}
+
 static void TestFullSettingsLoadCacheAdmission(void) {
     gManagerLoadRole = YES;
     NSDictionary *flags = @{ @"IDFA": @NO, @"WiFi": @NO, @"Battery": @NO, @"DeviceTheme": @NO, @"StorageSystem": @NO, @"IOSVersion": @NO };
@@ -4280,6 +4309,7 @@ int main(void) {
         TestExplicitScopeReload();
         TestApplicationEnabledCacheOwnership();
         TestScopeDecisionReaderPackets();
+        TestScopeRollbackReload();
         TestReplacementPreparationAdmission();
         TestScopeInfoExportOwnership();
         TestFullSettingsLoadCacheAdmission();
