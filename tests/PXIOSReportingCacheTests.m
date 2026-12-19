@@ -254,6 +254,7 @@ static void TestReentry(void) {
     CHECK([gReentrantVersion isEqual:@"15.8.8"] && gReentrantStruct.majorVersion == 15, "reentrant reporting getters stay on their original paths");
     CHECK(gAdmissionCalls == 1 && gDeviceOriginalCalls == 2 && gStructOriginalCalls == 1 && !gPXInsideIOSReportingHook, "cross-surface recursion never reenters policy or leaves thread flag set");
 }
+static NSUInteger gDeallocations;
 @interface PXIOSRetiredRoot : NSObject
 @end
 @implementation PXIOSRetiredRoot
