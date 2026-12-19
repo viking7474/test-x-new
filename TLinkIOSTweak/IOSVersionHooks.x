@@ -826,10 +826,15 @@ static void PXUASyncApplyToWebViewsForHost(NSString *host, NSString *ua, uint64_
                     PXUAPolicyValues policy = PXUACurrentPolicy();
                     if (!policy.syncEnabled || epoch != PXUASyncEpoch()) return;
                     targets = gWKWebViews.allObjects;
-                    for (WKWebView *view in targets) {
+                    // The snapshot owns each view; avoid implicit strong iteration
+                    // temporaries across foreign callbacks under plain ARC.
+                    for (NSUInteger index = 0; index < targets.count; index++) {
                         if (epoch != PXUASyncEpoch()) break;
-                        @try { PXUASyncApplyToView(view, frozenHost, frozenUA, policy, epoch); }
-                        @catch (__unused NSException *exception) { }
+                        WKWebView * __unsafe_unretained view = targets[index];
+                        @autoreleasepool {
+                            @try { PXUASyncApplyToView(view, frozenHost, frozenUA, policy, epoch); }
+                            @catch (__unused NSException *exception) { }
+                        }
                     }
                 } @catch (__unused NSException *exception) {
                     // Optional sync must not turn a policy/provider failure into a main-queue crash.

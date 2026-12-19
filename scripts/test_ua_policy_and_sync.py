@@ -60,6 +60,9 @@ def source_contracts(source=None):
     assert 'lowerHost = host.lowercaseString; frozenHost = [lowerHost copy]; frozenUA = [ua copy];' in apply
     assert 'dispatch_async(dispatch_get_main_queue(), operation);' in apply
     assert apply.index('operation = ^{') < apply.index('targets = gWKWebViews.allObjects;')
+    assert 'WKWebView * __unsafe_unretained view = targets[index];' in apply
+    assert 'for (WKWebView *view in targets)' not in apply
+    assert '@autoreleasepool {' in apply
     assert 'PX_RUNTIME_READ_OPERATION;' in apply and '!policy.syncEnabled || epoch != PXUASyncEpoch()' in apply
     per_view = method(s, 'static void PXUASyncApplyToView(WKWebView *view, NSString *host, NSString *ua, PXUAPolicyValues policy, uint64_t epoch)')
     assert '[NSThread isMainThread]' in per_view and 'gUASyncApplying = previous;' in per_view

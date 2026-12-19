@@ -485,7 +485,10 @@ int main(void) {
     @autoreleasepool { PolicyDiskTests(); }
 #endif
     @autoreleasepool { SyncTests(); }
-    CHECK(!gWeakOneEnd && !gWeakTwoEnd && LiveViewCount() == 0, "registry owns no views after caller and pool release");
+    NSUInteger remaining = LiveViewCount();
+    BOOL oneAlive = gWeakOneEnd != nil, twoAlive = gWeakTwoEnd != nil;
+    if (oneAlive || twoAlive || remaining) fprintf(stderr, "UA lifetime: one=%d two=%d live=%lu\n", oneAlive, twoAlive, (unsigned long)remaining);
+    CHECK(!oneAlive && !twoAlive && remaining == 0, "registry owns no views after caller and pool release");
     gWKWebViews = nil; gView = nil; gFirst = nil; gSecond = nil; gDefaults = nil;
     fprintf(stdout, "UA policy/sync: %lu/%lu checks passed\n", (unsigned long)(gChecks - gFailures), (unsigned long)gChecks);
     return gFailures ? 1 : 0;
