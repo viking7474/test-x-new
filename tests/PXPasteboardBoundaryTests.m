@@ -28,7 +28,8 @@ static UIPasteboard *board;static dispatch_block_t duringNative,duringPolicy,dur
 #define PX_RUNTIME_READ_OPERATION do {} while (0)
 #define CHECK(value,label) do { checks++;if (!(value)) { failures++;fprintf(stderr,"FAIL: %s\n",label); } } while (0)
 static void Raise(void) { [NSException raise:@"fixture" format:@"pasteboard fault"]; }
-static void Deliver(dispatch_block_t *slot) { dispatch_block_t callback=nil;@try { callback=*slot;*slot=nil;if (callback) callback(); } @finally { callback=nil; } }
+// Callback slots are strong globals, not autoreleasing out parameters.
+static void Deliver(dispatch_block_t __strong *slot) { dispatch_block_t callback=nil;@try { callback=*slot;*slot=nil;if (callback) callback(); } @finally { callback=nil; } }
 static void PXInvalidateScopeDecisionCache(void) { scopeInvalidations++; }
 #include "PXPasteboardBoundaries.inc"
 static NSString *getCurrentBundleID(void) { return @"fixture.app"; }
