@@ -283,10 +283,13 @@ static int (*g_orig_gethostuuid)(uuid_t, const struct timespec *) = NULL;
     } @finally { symbol = nil; state = nil; list = nil; }
 }
 
+// Materialize block-to-id conversions in owned slots before forwarding; plain ARC
+// does not unwind implicit strong call temporaries when the registrar throws.
 #define PX_REG_TYPED(name, symbolConst, preT, postT) \
 - (BOOL)name:(NSString *)providerID priority:(NSInteger)priority pre:(preT)pre post:(postT)post { \
-    @try { return [self registerProviderID:providerID symbolName:symbolConst priority:priority preBlock:pre postBlock:post]; } \
-    @finally { providerID = nil; pre = nil; post = nil; } \
+    id preObject = nil, postObject = nil; \
+    @try { preObject = pre; postObject = post; return [self registerProviderID:providerID symbolName:symbolConst priority:priority preBlock:preObject postBlock:postObject]; } \
+    @finally { providerID = nil; pre = nil; post = nil; preObject = nil; postObject = nil; } \
 }
 
 PX_REG_TYPED(registerSysctlProvider, kPXNativeSymbolSysctl, PXSysctlPreBlock, PXSysctlPostBlock)
@@ -301,24 +304,29 @@ PX_REG_TYPED(registerCFCopySystemVersionDictionaryProvider, kPXNativeSymbolCFCop
 PX_REG_TYPED(registerCNCopyCurrentNetworkInfoProvider, kPXNativeSymbolCNCopyCurrentNetworkInfo, PXCNCopyNetworkInfoPreBlock, PXCNCopyNetworkInfoPostBlock)
 
 - (BOOL)registerStatfsProvider:(NSString *)providerID priority:(NSInteger)priority post:(PXStatfsPostBlock)post {
-    @try { return [self registerProviderID:providerID symbolName:kPXNativeSymbolStatfs priority:priority preBlock:nil postBlock:post]; }
-    @finally { providerID = nil; post = nil; }
+    id postObject = nil;
+    @try { postObject = post; return [self registerProviderID:providerID symbolName:kPXNativeSymbolStatfs priority:priority preBlock:nil postBlock:postObject]; }
+    @finally { providerID = nil; post = nil; postObject = nil; }
 }
 - (BOOL)registerStatfs64Provider:(NSString *)providerID priority:(NSInteger)priority post:(PXStatfs64PostBlock)post {
-    @try { return [self registerProviderID:providerID symbolName:kPXNativeSymbolStatfs64 priority:priority preBlock:nil postBlock:post]; }
-    @finally { providerID = nil; post = nil; }
+    id postObject = nil;
+    @try { postObject = post; return [self registerProviderID:providerID symbolName:kPXNativeSymbolStatfs64 priority:priority preBlock:nil postBlock:postObject]; }
+    @finally { providerID = nil; post = nil; postObject = nil; }
 }
 - (BOOL)registerGetfsstatProvider:(NSString *)providerID priority:(NSInteger)priority post:(PXGetfsstatPostBlock)post {
-    @try { return [self registerProviderID:providerID symbolName:kPXNativeSymbolGetfsstat priority:priority preBlock:nil postBlock:post]; }
-    @finally { providerID = nil; post = nil; }
+    id postObject = nil;
+    @try { postObject = post; return [self registerProviderID:providerID symbolName:kPXNativeSymbolGetfsstat priority:priority preBlock:nil postBlock:postObject]; }
+    @finally { providerID = nil; post = nil; postObject = nil; }
 }
 - (BOOL)registerGetfsstat64Provider:(NSString *)providerID priority:(NSInteger)priority post:(PXGetfsstat64PostBlock)post {
-    @try { return [self registerProviderID:providerID symbolName:kPXNativeSymbolGetfsstat64 priority:priority preBlock:nil postBlock:post]; }
-    @finally { providerID = nil; post = nil; }
+    id postObject = nil;
+    @try { postObject = post; return [self registerProviderID:providerID symbolName:kPXNativeSymbolGetfsstat64 priority:priority preBlock:nil postBlock:postObject]; }
+    @finally { providerID = nil; post = nil; postObject = nil; }
 }
 - (BOOL)registerGethostuuidProvider:(NSString *)providerID priority:(NSInteger)priority pre:(PXGethostuuidPreBlock)pre {
-    @try { return [self registerProviderID:providerID symbolName:kPXNativeSymbolGethostuuid priority:priority preBlock:pre postBlock:nil]; }
-    @finally { providerID = nil; pre = nil; }
+    id preObject = nil;
+    @try { preObject = pre; return [self registerProviderID:providerID symbolName:kPXNativeSymbolGethostuuid priority:priority preBlock:preObject postBlock:nil]; }
+    @finally { providerID = nil; pre = nil; preObject = nil; }
 }
 
 #pragma mark - Dispatch helpers

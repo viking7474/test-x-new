@@ -38,9 +38,11 @@ def source_contracts(source=None):
     assert 'list = state.providers[symbol] ?: @[];' in reader and ' copy]' not in reader
     assert '@finally { symbol = nil; state = nil; list = nil; }' in reader
     wrappers = s.split('#define PX_REG_TYPED', 1)[1].split('#pragma mark - Dispatch helpers', 1)[0]
-    assert '@finally { providerID = nil; pre = nil; post = nil; }' in wrappers
-    assert wrappers.count('@finally { providerID = nil; post = nil; }') == 4
-    assert '@finally { providerID = nil; pre = nil; }' in wrappers
+    assert '@finally { providerID = nil; pre = nil; post = nil; preObject = nil; postObject = nil; }' in wrappers
+    assert wrappers.count('@finally { providerID = nil; post = nil; postObject = nil; }') == 4
+    assert '@finally { providerID = nil; pre = nil; preObject = nil; }' in wrappers
+    assert wrappers.count('preObject = pre;') == 2 and wrappers.count('postObject = post;') == 5
+    assert not re.search(r'preBlock:pre\b|postBlock:post\b', wrappers)
     dispatch = s.split('#pragma mark - Dispatch helpers', 1)[1].split('#pragma mark - Installation', 1)[0]
     signatures = re.findall(r'^static [^\n]+(?= \{)', dispatch, re.M)
     assert len(signatures) == 15
