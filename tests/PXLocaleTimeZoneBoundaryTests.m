@@ -162,7 +162,7 @@ static void FoundationTests(void) {
     gSettings = Changing(@"timeSpoofingMode", @"2");
     CHECK([[PXHookSystemZone() name] isEqualToString:@"Asia/Tokyo"], "legacy string location mode preserved");
     gSettings = Changing(@"timeSpoofIPAddressTimeZoneName", @[]);
-    CHECK([[PXHookSystemZone() name] isEqualToString:@"UTC"], "IP mode falls back to pinned zone for empty or wrong type");
+    CHECK([[PXHookSystemZone() name] isEqualToString:[[NSTimeZone timeZoneWithName:@"UTC"] name]], "IP mode falls back to pinned zone for empty or wrong type");
     gSettings = Changing(@"timeSpoofIPAddressTimeZoneName", @"Fixture/UnknownZone");
     CHECK(PXHookSystemZone() == gOriginalZone, "nonempty unrecognized IP zone does not introduce new pinned fallback");
     gSettings = Changing(@"timeSpoofingMode", @2);
@@ -202,8 +202,10 @@ static void CFTests(void) {
         if (locale) CFRelease(locale);
         for (NSUInteger i = 0; i < 2; i++) {
             natives = atomic_load(&gNatives); CFTimeZoneRef zone = zones[i]();
-            CHECK(zone && CFEqual(CFTimeZoneGetName(zone), CFSTR("UTC")) && atomic_load(&gNatives) == natives + 1,
+            CFTimeZoneRef expected = CFTimeZoneCreateWithName(NULL, CFSTR("UTC"), true);
+            CHECK(zone && expected && CFEqual(zone, expected) && atomic_load(&gNatives) == natives + 1,
                   "NULL or throwing CF timezone factory falls back to native exactly once");
+            if (expected) CFRelease(expected);
             if (zone) CFRelease(zone);
         }
         CHECK(!gLTZProjecting, "CF factory fault restores preparation guard");
@@ -355,7 +357,8 @@ static void CTests(void) {
 }
 
 static void LifetimeTests(void) {
-    __weak NSString *weakBundle, *weakProcess;
+    NSString * __weak weakBundle;
+    NSString * __weak weakProcess;
     @autoreleasepool {
         NSMutableString *bundle = nil, *process = nil;
         @try {
