@@ -113,17 +113,25 @@ def native_tests():
     assert sys.platform == 'darwin' and shutil.which('xcrun'), '--native requires macOS/xcrun; cannot silently skip'
     with tempfile.TemporaryDirectory(prefix='px-ua-policy-sync-') as temp:
         folder = Path(temp); generate_native_fragments(folder)
+        failures = []
         for scheme, defines in (('rootful', []), ('roothide', ['-DTHEOS_PACKAGE_SCHEME_ROOTHIDE=1'])):
             for mode, flag in (('plain-arc', '-fno-objc-arc-exceptions'), ('arc-eh', '-fobjc-arc-exceptions')):
                 binary = folder / (scheme + '-' + mode)
                 print('UA policy/sync native matrix:', scheme, mode, flush=True)
-                subprocess.run(['xcrun', 'clang', '-O0', '-fobjc-arc', '-fblocks', '-fexceptions', '-fobjc-exceptions', flag,
+                compiled = subprocess.run(['xcrun', 'clang', '-O0', '-fobjc-arc', '-fblocks', '-fexceptions', '-fobjc-exceptions', flag,
                                 '-Wall', '-Wextra', '-Werror=implicit-function-declaration', '-I', str(folder),
                                 '-I', str(ROOT / 'common'), *defines,
                                 str(ROOT / 'common/PXRuntimeSourceStore.m'), str(ROOT / 'common/PXRuntimePublisher.m'),
                                 str(ROOT / 'tests/PXUAPolicySyncTests.m'), '-framework', 'Foundation', '-framework', 'CoreFoundation',
-                                '-o', str(binary)], cwd=ROOT, check=True, timeout=60)
-                subprocess.run([str(binary)], cwd=ROOT, check=True, timeout=60)
+                                '-o', str(binary)], cwd=ROOT, check=False, timeout=60)
+                if compiled.returncode:
+                    failures.append(f'{scheme} {mode}: compile exit {compiled.returncode}')
+                    continue
+                result = subprocess.run([str(binary)], cwd=ROOT, check=False, timeout=60)
+                if result.returncode:
+                    failures.append(f'{scheme} {mode}: runtime exit {result.returncode}')
+        if failures:
+            raise SystemExit('UA native matrix failures: ' + '; '.join(failures))
 
 
 if __name__ == '__main__':

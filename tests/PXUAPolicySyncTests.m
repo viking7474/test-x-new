@@ -369,7 +369,9 @@ static void PolicyDiskTests(void) {
 static NSUInteger LiveViewCount(void) {
     @autoreleasepool { return gWKWebViews.allObjects.count; }
 }
-static __weak WKWebView *gWeakOneEnd, *gWeakTwoEnd;
+// Declare each weak pointer separately so its ownership is unambiguous.
+static WKWebView * __weak gWeakOneEnd;
+static WKWebView * __weak gWeakTwoEnd;
 
 static void SyncTests(void) {
     gWKWebViews = nil; SetSettings(@{});
