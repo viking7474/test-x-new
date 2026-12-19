@@ -97,21 +97,22 @@ static void TestFrozenPair(void) {
     Setup();
     NSMutableString *label=[@"before" mutableCopy];NSMutableArray *nested=[NSMutableArray arrayWithObject:@"before"];
     NSMutableDictionary *input=[@{ @"ProfileId":@"a",@"ProfileName":label,@"extra":nested } mutableCopy];
+    // Foundation class clusters cannot be probed for mutability with isKindOfClass:.
+    // Keep an independent value oracle and change only caller-owned objects.
+    NSDictionary *expected=@{ @"ProfileId":@"a",@"ProfileName":@"before",@"extra":@[@"before"] };
+    NSError *captureError=nil;
+    NSDictionary *captured=PXCopyRuntimeProfileSelectionRecord(input,&captureError);
+    CHECK(captured && !captureError && [captured isEqual:expected],"direct selection capture preserves all input fields");
     duringLegacyCheck=^{ [label setString:@"after"];nested[0]=@"after";input[@"ProfileId"]=@"b"; };
     NSError *error=nil;
     BOOL ok=[store performStandaloneWrite:^BOOL(PXRuntimeSourceTransaction *tx,NSError **failure) {
         return PXStageRuntimeProfileSelection(tx,input,PXCurrentProfileInfoPath(),PXLegacyActiveProfileInfoPath(),failure);
     } error:&error];
     NSDictionary *canonical=Load(PXCurrentProfileInfoPath()),*legacy=Load(PXLegacyActiveProfileInfoPath());
-    CHECK(ok && !error && [input[@"ProfileId"] isEqual:@"b"] && [canonical isEqual:legacy],"caller mutation between staging calls cannot split the selection pair");
+    CHECK(ok && !error && [input[@"ProfileId"] isEqual:@"b"] &&
+          [label isEqual:@"after"] && [nested[0] isEqual:@"after"] && [canonical isEqual:legacy],"caller mutation between staging calls cannot split the selection pair");
     CHECK([canonical[@"ProfileId"] isEqual:@"a"] && [canonical[@"ProfileName"] isEqual:@"before"] && [canonical[@"extra"][0] isEqual:@"before"],"frozen pair retains the complete admitted graph including unknown fields");
-    // File loading has its own mutability policy; inspect the actual capture instead.
-    NSError *captureError=nil;
-    NSDictionary *captured=PXCopyRuntimeProfileSelectionRecord(input,&captureError);
-    CHECK(captured && !captureError && [captured isEqual:input] &&
-          ![captured isKindOfClass:NSMutableDictionary.class] &&
-          ![captured[@"extra"] isKindOfClass:NSMutableArray.class] &&
-          ![captured[@"ProfileName"] isKindOfClass:NSMutableString.class],"selection capture produces an immutable property-list graph");
+    CHECK([captured isEqual:expected],"direct selection capture is unchanged after caller mutates the dictionary, array and string");
     NSDictionary *before=Snapshot();CHECK(before!=nil,"selection byte and presence baseline captured");denyLegacy=YES;
     ok=[store performStandaloneWrite:^BOOL(PXRuntimeSourceTransaction *tx,NSError **failure) {
         return PXStageRuntimeProfileSelection(tx,@{ @"ProfileId":@"a",@"ProfileName":@"failure" },PXCurrentProfileInfoPath(),PXLegacyActiveProfileInfoPath(),failure);
