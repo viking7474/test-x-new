@@ -32,7 +32,7 @@ static BOOL Case(const char *name) { return strcmp(scenario,name) == 0; }
 static void Raise(void) { [NSException raise:@"fixture" format:@"installation fault"]; }
 static void *Address(NSUInteger index) { return (void *)(uintptr_t)(0x10000 + index * 256); }
 static void *Original(NSUInteger index) { return (void *)(uintptr_t)(0x20000 + index * 256); }
-static void *Handle(NSUInteger index) { return (void *)(uintptr_t)(0x30000 + index * 256); }
+static void *PXFixtureHandle(NSUInteger index) { return (void *)(uintptr_t)(0x30000 + index * 256); }
 static NSInteger Index(const char *name) {
     if (!strcmp(name,"_CFCopySystemVersionDictionary")) return 13;
     for (NSUInteger index = 0; index < 15; index++) if (!strcmp(name,names[index])) return (NSInteger)index;
@@ -67,7 +67,7 @@ static void *PXFixtureDlopen(const char *path, int mode) {
     atomic_fetch_add(&opens[index],1);
     CHECK((mode & RTLD_NOW),"fallback/framework acquisition retains NOW binding");
     if (Case("loader-throws") && index == 2) Raise();
-    return Handle(index);
+    return PXFixtureHandle(index);
 }
 static void *PXFixtureDlsym(void *handle, const char *name) {
     if (!strcmp(name,"MSHookFunction")) {
@@ -83,15 +83,15 @@ static void *PXFixtureDlsym(void *handle, const char *name) {
     // Force both existing system-library fallback paths for the ten base symbols.
     if (index < 10) {
         if (handle == RTLD_DEFAULT) return NULL;
-        if (index == 3) return handle == Handle(1) ? Address((NSUInteger)index) : NULL;
-        return handle == Handle(0) ? Address((NSUInteger)index) : NULL;
+        if (index == 3) return handle == PXFixtureHandle(1) ? Address((NSUInteger)index) : NULL;
+        return handle == PXFixtureHandle(0) ? Address((NSUInteger)index) : NULL;
     }
-    if (index < 13) return handle == Handle(2) ? Address((NSUInteger)index) : NULL;
+    if (index < 13) return handle == PXFixtureHandle(2) ? Address((NSUInteger)index) : NULL;
     if (index == 13) {
-        if (handle != Handle(3) || !strcmp(name,"CFCopySystemVersionDictionary")) return NULL;
+        if (handle != PXFixtureHandle(3) || !strcmp(name,"CFCopySystemVersionDictionary")) return NULL;
         atomic_fetch_add(&aliasReads,1); return Address(13);
     }
-    return handle == Handle(4) ? Address(14) : NULL;
+    return handle == PXFixtureHandle(4) ? Address(14) : NULL;
 }
 static void *Replacement(NSUInteger index) {
     void *values[] = {(void *)PXCoord_sysctl,(void *)PXCoord_sysctlbyname,(void *)PXCoord_sysctlnametomib,
