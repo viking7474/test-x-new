@@ -105,7 +105,13 @@ static void TestFrozenPair(void) {
     NSDictionary *canonical=Load(PXCurrentProfileInfoPath()),*legacy=Load(PXLegacyActiveProfileInfoPath());
     CHECK(ok && !error && [input[@"ProfileId"] isEqual:@"b"] && [canonical isEqual:legacy],"caller mutation between staging calls cannot split the selection pair");
     CHECK([canonical[@"ProfileId"] isEqual:@"a"] && [canonical[@"ProfileName"] isEqual:@"before"] && [canonical[@"extra"][0] isEqual:@"before"],"frozen pair retains the complete admitted graph including unknown fields");
-    CHECK(![canonical[@"extra"] isKindOfClass:NSMutableArray.class],"selection capture produces an immutable property-list graph");
+    // File loading has its own mutability policy; inspect the actual capture instead.
+    NSError *captureError=nil;
+    NSDictionary *captured=PXCopyRuntimeProfileSelectionRecord(input,&captureError);
+    CHECK(captured && !captureError && [captured isEqual:input] &&
+          ![captured isKindOfClass:NSMutableDictionary.class] &&
+          ![captured[@"extra"] isKindOfClass:NSMutableArray.class] &&
+          ![captured[@"ProfileName"] isKindOfClass:NSMutableString.class],"selection capture produces an immutable property-list graph");
     NSDictionary *before=Snapshot();CHECK(before!=nil,"selection byte and presence baseline captured");denyLegacy=YES;
     ok=[store performStandaloneWrite:^BOOL(PXRuntimeSourceTransaction *tx,NSError **failure) {
         return PXStageRuntimeProfileSelection(tx,@{ @"ProfileId":@"a",@"ProfileName":@"failure" },PXCurrentProfileInfoPath(),PXLegacyActiveProfileInfoPath(),failure);
