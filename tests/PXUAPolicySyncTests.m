@@ -364,11 +364,18 @@ static void PolicyDiskTests(void) {
 }
 #endif
 
+// NSHashTable.count may include zeroed weak slots until internal compaction.
+// Enumerate live objects and drain the temporary strong snapshot immediately.
+static NSUInteger LiveViewCount(void) {
+    @autoreleasepool { return gWKWebViews.allObjects.count; }
+}
+static __weak WKWebView *gWeakOneEnd, *gWeakTwoEnd;
+
 static void SyncTests(void) {
     gWKWebViews = nil; SetSettings(@{});
     WKWebView *one = View(@"example.com"); PXUASyncRegisterWKWebView(one);
     WKWebView *two = View(@"other.com");
-    CHECK(gWKWebViews.count == 2, "weak pointer-identity registry deduplicates views");
+    CHECK(LiveViewCount() == 2, "weak pointer-identity registry deduplicates views");
     Apply(@"example.com", @"disabled"); PumpMain();
     CHECK(one.setters == 0 && two.setters == 0, "disabled sync tracks without applying");
     SetSync(NO, YES); Apply(@"EXAMPLE.COM", @"first"); PumpMain();
@@ -441,7 +448,7 @@ static void SyncTests(void) {
         Apply(@"example.com", @"pending"); temporary = nil;
     }
     CHECK(!weakView, "pending job does not retain registered view before main execution"); PumpMain();
-    CHECK(gWKWebViews.count == 2, "weak registry drops deallocated views");
+    CHECK(LiveViewCount() == 2, "weak registry drops deallocated views");
     dispatch_semaphore_t finished = dispatch_semaphore_create(0);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
         @autoreleasepool {
@@ -454,7 +461,7 @@ static void SyncTests(void) {
     CHECK(dispatch_semaphore_wait(finished, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0, "background caller returns without waiting for main");
     PumpMain();
     CHECK([one.customUserAgent isEqualToString:@"background"] && one.offMain == 0 && two.offMain == 0, "background apply touches all UI only on main");
-    CHECK(gWKWebViews.count == 2, "background weak registration does not resurrect expired view");
+    CHECK(LiveViewCount() == 2, "background weak registration does not resurrect expired view");
     // Direct helper also rejects a background caller without touching the facade.
     before = one.setters;
     __weak WKWebView *weakOne = one;
@@ -465,10 +472,10 @@ static void SyncTests(void) {
         dispatch_semaphore_signal(finished);
     });
     CHECK(dispatch_semaphore_wait(finished, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0 && one.setters == before, "direct helper rejects background UI access");
-    __weak WKWebView *weakOneEnd = one; __weak WKWebView *weakTwoEnd = two;
+    gWeakOneEnd = one; gWeakTwoEnd = two;
     one = nil; two = nil; script = nil; decoded = nil; literal = nil; array = nil; special = nil; host = nil; ua = nil;
     // An autoreleasepool around SyncTests in main drains temporary allObjects snapshots.
-    (void)weakOneEnd; (void)weakTwoEnd;
+    // main checks both weak references after this pool drains.
 }
 
 int main(void) {
@@ -478,7 +485,7 @@ int main(void) {
     @autoreleasepool { PolicyDiskTests(); }
 #endif
     @autoreleasepool { SyncTests(); }
-    CHECK(gWKWebViews.count == 0, "registry owns no views after caller and pool release");
+    CHECK(!gWeakOneEnd && !gWeakTwoEnd && LiveViewCount() == 0, "registry owns no views after caller and pool release");
     gWKWebViews = nil; gView = nil; gFirst = nil; gSecond = nil; gDefaults = nil;
     fprintf(stdout, "UA policy/sync: %lu/%lu checks passed\n", (unsigned long)(gChecks - gFailures), (unsigned long)gChecks);
     return gFailures ? 1 : 0;
