@@ -819,7 +819,8 @@ static void PXUASyncApplyToWebViewsForHost(NSString *host, NSString *ua, uint64_
         lowerHost = host.lowercaseString; frozenHost = [lowerHost copy]; frozenUA = [ua copy];
         {
             operation = ^{
-                NSArray<WKWebView *> *targets = nil;
+              @autoreleasepool {
+                __attribute__((objc_precise_lifetime)) NSArray<WKWebView *> *targets = nil;
                 @try {
                     PX_RUNTIME_READ_OPERATION;
                     if (epoch != PXUASyncEpoch()) return;
@@ -839,6 +840,7 @@ static void PXUASyncApplyToWebViewsForHost(NSString *host, NSString *ua, uint64_
                 } @catch (__unused NSException *exception) {
                     // Optional sync must not turn a policy/provider failure into a main-queue crash.
                 } @finally { targets = nil; }
+              }
             };
         }
         // Preserve asynchronous application even for a request made on main.

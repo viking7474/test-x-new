@@ -62,7 +62,8 @@ def source_contracts(source=None):
     assert apply.index('operation = ^{') < apply.index('targets = gWKWebViews.allObjects;')
     assert 'WKWebView * __unsafe_unretained view = targets[index];' in apply
     assert 'for (WKWebView *view in targets)' not in apply
-    assert '@autoreleasepool {' in apply
+    assert apply.index('operation = ^{') < apply.index('@autoreleasepool {') < apply.index('targets = gWKWebViews.allObjects;')
+    assert '__attribute__((objc_precise_lifetime)) NSArray<WKWebView *> *targets' in apply
     assert 'PX_RUNTIME_READ_OPERATION;' in apply and '!policy.syncEnabled || epoch != PXUASyncEpoch()' in apply
     per_view = method(s, 'static void PXUASyncApplyToView(WKWebView *view, NSString *host, NSString *ua, PXUAPolicyValues policy, uint64_t epoch)')
     assert '[NSThread isMainThread]' in per_view and 'gUASyncApplying = previous;' in per_view
